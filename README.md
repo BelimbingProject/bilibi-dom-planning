@@ -34,14 +34,28 @@ This first slice is the container and the read model:
   lines, BOM and routing. Both work with a mouse and with touch, and both have
   a clear empty state.
 
-It does **not** calculate MRP or create planned orders. That is the next slice.
+## What PLN-MRP-2 adds
+
+The MRP engine, `planning/mrp` (the AX `MasterPlan` and `ForPlan` work):
+
+- **Multi-level BOM explosion:** demand is planned top-down by BOM level. Each
+  item nets on hand and open supply, adds safety stock, applies its lot size
+  and minimum, and offsets the start date by its lead time; a batch order
+  explodes its components into the next level. See `mrp/README.md`.
+- **Recorded runs:** every run keeps its inputs, horizon, item calculations,
+  messages and the planned batch, purchase and transfer orders it proposes.
+  The same inputs and projections give the same plan again.
+- **Firming actions:** a planned order is firmed through the owning Domain's
+  port when it is mounted, or through Planning's own
+  `planning/mrp.planned_order_firmed` event, and cancelled while still planned.
+- **Honest gaps:** the BOM is a Planning-owned input filled from the projection
+  tables today. A make item with no BOM is reported as `no_bom`, never
+  exploded as a silent zero.
+- **Pages:** `/planning/mrp` records runs and item policies;
+  `/planning/mrp/{run}` shows one run's planned orders with firm and cancel.
 
 ## What comes next
 
-- **PLN-MRP-2, the MRP engine:** explode demand through multi-level BOMs, net
-  on-hand stock and open supply, and produce planned batch, purchase and
-  transfer orders with firming actions (the AX `MasterPlan` and `ForPlan`
-  work).
 - **PLN-SEQ-1, machine sequencing:** finite capacity reservation and
   attribute-based sequencing of operations across work centres (the AX
   `SeqPlan3` and `SeqPlan14` work), reading the routing projection this slice
@@ -80,11 +94,16 @@ DATABASE_URL=postgres://… BILIBI_ENV=development cargo run -p bilibi-planning-
 
 ```
 bilibi.container.toml        Domain declaration (id planning, layer domain)
-projections/                 the first module, bilibi-planning-projections
+projections/                 the read model, bilibi-planning-projections
   migrations/                planning-projections-001-projections
   src/                       the fold, the subscriber, reads, operations, pages
   templates/                 the two read-only pages
-  fixtures/walkthrough/      the end-to-end proof
+  fixtures/walkthrough/      the projections proof
+mrp/                         the MRP engine, bilibi-planning-mrp
+  migrations/                planning-mrp-001-mrp
+  src/                       the engine, inputs, reads, writes, operations, pages
+  templates/                 the runs page and one run page
+  fixtures/walkthrough/      the 3-level explosion, composed and isolated
 ```
 
 See `projections/README.md` for the events read, the payload fields used, and
