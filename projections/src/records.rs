@@ -166,11 +166,12 @@ WITH refs AS ( \
              GROUP BY 1,2) f ON f.order_id=d.source_id AND f.order_line_number=d.line_number \
   WHERE d.tenant_id=$1 AND d.company_id=$2 AND d.status='confirmed' GROUP BY 1 \
 ), supply AS ( \
-  SELECT item_ref, sum(CASE \
-      WHEN source='purchase_order' AND status IN ('approved','sent','partially_received') THEN quantity \
-      WHEN source='goods_receipt' AND status='received' THEN quantity \
-      WHEN source='transfer_shipment' OR source='transfer_receipt' THEN quantity \
-      ELSE 0 END) AS qty \
+  SELECT item_ref, GREATEST(sum(CASE \
+      WHEN source='purchase_order' AND status IN ('approved','sent','partially_received') \
+        THEN GREATEST(quantity - received_quantity, 0) \
+      WHEN source='transfer_shipment' THEN quantity \
+      WHEN source='transfer_receipt' THEN -quantity \
+      ELSE 0 END), 0) AS qty \
   FROM planning_projections_supply WHERE tenant_id=$1 AND company_id=$2 AND item_ref<>'' GROUP BY 1 \
 ), stock AS ( \
   SELECT item_ref, sum(quantity) AS qty, max(item_id) AS item_id \
@@ -383,7 +384,9 @@ pub async fn unassigned_supply(
 ) -> Result<Value> {
     let row = client
         .query_one(
-            "SELECT coalesce(sum(quantity) FILTER (WHERE source='purchase_order' AND status IN ('approved','sent','partially_received')),0), \
+            "SELECT coalesce(sum(quantity) FILTER (WHERE source='purchase_order'),0), \
+                    coalesce(sum(received_quantity) FILTER (WHERE source='purchase_order'),0), \
+                    coalesce(sum(GREATEST(quantity - received_quantity, 0)) FILTER (WHERE source='purchase_order' AND status IN ('approved','sent','partially_received')),0), \
                     coalesce(sum(quantity) FILTER (WHERE source='goods_receipt' AND status='received'),0), \
                     count(*) \
              FROM planning_projections_supply \
@@ -391,12 +394,31 @@ pub async fn unassigned_supply(
             &[&tenant, &company],
         )
         .await?;
-    let purchases: Decimal = row.get(0);
-    let receipts: Decimal = row.get(1);
-    let lines: i64 = row.get(2);
+    let ordered: Decimal = row.get(0);
+    let received: Decimal = row.get(1);
+    let open: Decimal = row.get(2);
+    let receipts: Decimal = row.get(3);
+    let lines: i64 = row.get(4);
     Ok(json!({
-        "purchase_order_quantity": purchases.to_string(),
+        "purchase_order_ordered_quantity": ordered.to_string(),
+        "purchase_order_received_quantity": received.to_string(),
+        "purchase_order_open_quantity": open.to_string(),
         "goods_receipt_quantity": receipts.to_string(),
         "lines": lines,
     }))
+}
+
+/// Events kept in the inbox whose company is no longer live. They are
+/// acknowledged and skipped, never folded.
+pub async fn skipped_events(client: &(impl GenericClient + Sync), tenant: i64) -> Result<i64> {
+    let row = client
+        .query_one(
+            "SELECT count(*) FROM planning_projections_events e \
+             WHERE e.tenant_id=$1 AND NOT EXISTS ( \
+               SELECT 1 FROM companies c \
+               WHERE c.tenant_id=e.tenant_id AND c.id=e.company_id AND c.deleted_at IS NULL)",
+            &[&tenant],
+        )
+        .await?;
+    Ok(row.get(0))
 }

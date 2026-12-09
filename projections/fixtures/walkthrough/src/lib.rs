@@ -120,16 +120,51 @@ async fn run_until<T>(
     Ok(value)
 }
 
-async fn counts(checking: &bilibi_walkthrough_fixture::Checking) -> Result<(i64, String, String)> {
+async fn counts(
+    checking: &bilibi_walkthrough_fixture::Checking,
+) -> Result<(i64, String, String, String)> {
     let row = checking
         .query_one(
             "SELECT (SELECT count(*) FROM planning_projections_events WHERE tenant_id=$1), \
-                    (SELECT trim_scale(coalesce(sum(quantity),0))::text FROM planning_projections_demand WHERE tenant_id=$1), \
-                    (SELECT trim_scale(coalesce(sum(quantity),0))::text FROM planning_projections_stock WHERE tenant_id=$1)",
+                    (SELECT trim_scale(coalesce(sum(GREATEST(d.quantity - coalesce(f.delivered,0) + coalesce(f.returned,0), 0)),0))::text \
+                     FROM planning_projections_demand d \
+                     LEFT JOIN (SELECT order_id, order_line_number, \
+                                  sum(quantity) FILTER (WHERE source='delivery') AS delivered, \
+                                  sum(quantity) FILTER (WHERE source='return') AS returned \
+                                FROM planning_projections_fulfilment WHERE tenant_id=$1 \
+                                GROUP BY 1,2) f \
+                       ON f.order_id=d.source_id AND f.order_line_number=d.line_number \
+                     WHERE d.tenant_id=$1), \
+                    (SELECT trim_scale(coalesce(sum(quantity),0))::text FROM planning_projections_stock WHERE tenant_id=$1), \
+                    (SELECT trim_scale(coalesce(sum(quantity),0))::text FROM planning_projections_fulfilment WHERE tenant_id=$1)",
             &[&TENANT],
         )
         .await?;
-    Ok((row.get(0), row.get(1), row.get(2)))
+    Ok((row.get(0), row.get(1), row.get(2), row.get(3)))
+}
+
+async fn projected_widget(registry: &Registry, db: &mut Db, who: &Scope) -> Result<Value> {
+    let list = registry
+        .read(
+            db,
+            who,
+            "planning.projections.item.list",
+            &json!({"company_id": COMPANY}),
+        )
+        .await
+        .map_err(|error| {
+            eprintln!("read failed: {error:?}");
+            Error::Invalid
+        })?;
+    list["result"]["items"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|item| item["item_ref"].as_str() == Some(ITEM))
+        })
+        .cloned()
+        .ok_or(Error::NotFound)
 }
 
 async fn enqueue_event(
@@ -386,15 +421,26 @@ pub async fn run(url: &str) -> Result<()> {
                 "customer_code": "company_002",
                 "currency_code": "MYR",
                 "reference": "PLN-SO-01",
-                "lines": [{
-                    "product_id": product_id,
-                    "description": "Widget A",
-                    "quantity": "10",
-                    "unit": "pcs",
-                    "unit_price": "25.00",
-                    "tax_code": "ZERO",
-                    "tax_rate": "0"
-                }]
+                "lines": [
+                    {
+                        "product_id": product_id,
+                        "description": "Widget A",
+                        "quantity": "10",
+                        "unit": "pcs",
+                        "unit_price": "25.00",
+                        "tax_code": "ZERO",
+                        "tax_rate": "0"
+                    },
+                    {
+                        "product_id": product_id,
+                        "description": "Widget A",
+                        "quantity": "6",
+                        "unit": "pcs",
+                        "unit_price": "25.00",
+                        "tax_code": "ZERO",
+                        "tax_rate": "0"
+                    }
+                ]
             }),
         )
         .await?;
@@ -407,7 +453,49 @@ pub async fn run(url: &str) -> Result<()> {
             json!({"company_id": COMPANY, "id": order_id, "revision": 1, "status": "confirmed"}),
         )
         .await?;
-        check(order_id > 0, "raised and confirmed a real sales order")?;
+        let delivery = write(
+            db,
+            &plans,
+            &manager,
+            "commerce.sales.delivery.create",
+            json!({
+                "company_id": COMPANY,
+                "order_id": order_id,
+                "lines": [
+                    {"order_line_number": 1, "quantity": "3"},
+                    {"order_line_number": 2, "quantity": "4"}
+                ]
+            }),
+        )
+        .await?;
+        let delivery = inner(&delivery);
+        let delivery_id = delivery["id"].as_i64().ok_or(Error::Invalid)?;
+        let delivery_revision = delivery["revision"].as_i64().ok_or(Error::Invalid)?;
+        let shipped_delivery = write(
+            db,
+            &plans,
+            &manager,
+            "commerce.sales.delivery.transition",
+            json!({"company_id": COMPANY, "id": delivery_id,
+                "revision": delivery_revision, "status": "shipped"}),
+        )
+        .await?;
+        let delivery_revision = inner(&shipped_delivery)["revision"]
+            .as_i64()
+            .ok_or(Error::Invalid)?;
+        write(
+            db,
+            &plans,
+            &manager,
+            "commerce.sales.delivery.transition",
+            json!({"company_id": COMPANY, "id": delivery_id,
+                "revision": delivery_revision, "status": "delivered"}),
+        )
+        .await?;
+        check(
+            order_id > 0,
+            "raised and confirmed a real sales order, then delivered two of its lines",
+        )?;
     } else {
         enqueue_event(
             db,
@@ -421,7 +509,27 @@ pub async fn run(url: &str) -> Result<()> {
             json!({"company_id":COMPANY,"order_id":9001,"order_number":"9001","revision":1,
                 "order_status":"confirmed","part_index":1,"part_count":1,
                 "lines":[{"line_number":1,"product_id":101,"product_code":ITEM,
-                    "description":"Widget A","unit":"pcs","quantity":"10"}]}),
+                    "description":"Widget A","unit":"pcs","quantity":"10"},
+                    {"line_number":2,"product_id":101,"product_code":ITEM,
+                    "description":"Widget A","unit":"pcs","quantity":"6"}]}),
+        )
+        .await?;
+        // One delivery event carrying two order lines with the same part index:
+        // the fulfilment key must keep both, not overwrite the first.
+        enqueue_event(
+            db,
+            &boundary,
+            &queue,
+            &checking,
+            "commerce/sales",
+            "commerce/sales.delivery_delivered",
+            "delivery:9101",
+            "delivery:9101:revision:1:delivered:line:1",
+            json!({"company_id":COMPANY,"delivery_id":9101,"delivery_number":"9101",
+                "revision":1,"status":"delivered","order_id":9001,"order_number":"9001",
+                "part_index":1,"part_count":1,
+                "lines":[{"order_line_number":1,"quantity":"3"},
+                    {"order_line_number":2,"quantity":"4"}]}),
         )
         .await?;
     }
@@ -537,6 +645,32 @@ pub async fn run(url: &str) -> Result<()> {
         let shipment_line = shipped["shipments"][0]["lines"][0]["id"]
             .as_i64()
             .ok_or(Error::Invalid)?;
+        run_until(&pool, &services, async {
+            for _ in 0..200 {
+                let row = checking
+                    .query_opt(
+                        "SELECT 1 FROM planning_projections_supply \
+                         WHERE tenant_id=$1 AND company_id=$2 AND source='transfer_shipment' \
+                           AND item_ref=$3",
+                        &[&TENANT, &COMPANY, &ITEM],
+                    )
+                    .await?;
+                if row.is_some() {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            check(false, "timed out waiting for the transfer shipment")
+        })
+        .await?;
+        db.release();
+        let mut in_transit_db = pool.open();
+        let in_transit = projected_widget(&registry, &mut in_transit_db, &planner).await?;
+        drop(in_transit_db);
+        check(
+            in_transit["supply_quantity"].as_str() == Some("4"),
+            "a shipped transfer is 4 in supply until it is received",
+        )?;
         write(
             db,
             &plans,
@@ -597,10 +731,11 @@ pub async fn run(url: &str) -> Result<()> {
     )
     .await?;
 
+    let expected_stock = if has_warehouse { "11" } else { "7" };
     run_until(&pool, &services, async {
         for _ in 0..400 {
-            let (events, _, stock) = counts(&checking).await?;
-            if events >= 3 && stock != "0" {
+            let (_, demand, stock, fulfilment) = counts(&checking).await?;
+            if demand == "9" && stock == expected_stock && fulfilment == "7" {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -609,14 +744,80 @@ pub async fn run(url: &str) -> Result<()> {
     })
     .await?;
 
-    let (events_before, demand_before, stock_before) = counts(&checking).await?;
+    // An event whose company no longer exists is kept, acknowledged and
+    // skipped: it never loops a delivery or blocks a rebuild.
+    let skipped_event = enqueue_event(
+        db,
+        &boundary,
+        &queue,
+        &checking,
+        "commerce/sales",
+        "commerce/sales.order_status_changed",
+        "order:9999",
+        "order:9999:revision:1:status:line:1",
+        json!({"company_id":9999,"order_id":9999,"order_number":"9999","revision":1,
+            "order_status":"confirmed","part_index":1,"part_count":1,
+            "lines":[{"line_number":1,"product_id":101,"product_code":ITEM,
+                "description":"Widget A","unit":"pcs","quantity":"1"}]}),
+    )
+    .await?;
+    run_until(&pool, &services, async {
+        for _ in 0..200 {
+            let delivered: bool = checking
+                .query_one(
+                    "SELECT delivered_at IS NOT NULL FROM base_events_deliveries \
+                     WHERE event_id=$1 AND subscriber='planning/projections.inbound'",
+                    &[&skipped_event],
+                )
+                .await?
+                .get(0);
+            if delivered {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        check(false, "timed out waiting for the skipped event")
+    })
+    .await?;
+    db.release();
+    let mut skipped_db = pool.open();
+    let skipped_list = registry
+        .read(
+            &mut skipped_db,
+            &planner,
+            "planning.projections.item.list",
+            &json!({"company_id": COMPANY}),
+        )
+        .await
+        .map_err(|error| {
+            eprintln!("read failed: {error:?}");
+            Error::Invalid
+        })?;
+    drop(skipped_db);
+    let skipped_count: i64 = checking
+        .query_one(
+            "SELECT count(*) FROM planning_projections_events WHERE tenant_id=$1 AND company_id=9999",
+            &[&TENANT],
+        )
+        .await?
+        .get(0);
+    check(
+        skipped_count == 1 && skipped_list["result"]["skipped_events"].as_i64() == Some(1),
+        "an event for a missing company is acknowledged and reported, not retried",
+    )?;
+
+    let (events_before, demand_before, stock_before, fulfilment_before) = counts(&checking).await?;
     check(
         events_before >= 3,
         "every delivered event landed once in the inbox",
     )?;
     check(
-        stock_before == "7",
-        "the stock ledger sums the valued movement to 7",
+        stock_before == if has_warehouse { "11" } else { "7" },
+        "the stock ledger sums the valued movement and the received transfer",
+    )?;
+    check(
+        fulfilment_before == "7",
+        "both delivery lines were kept (3 + 4), not collapsed into one",
     )?;
 
     // The read contract agents use, through the real registry.
@@ -640,18 +841,18 @@ pub async fn run(url: &str) -> Result<()> {
         .iter()
         .find(|item| item["item_ref"].as_str() == Some(ITEM))
         .ok_or(Error::NotFound)?;
-    let expected_supply = if has_warehouse { "8" } else { "4" };
+    let expected_supply = if has_warehouse { "0" } else { "4" };
     check(
         widget["supply_quantity"].as_str() == Some(expected_supply),
-        "the item's supply is its transfer lines",
+        "a received transfer leaves no supply behind",
     )?;
     check(
-        widget["on_hand_quantity"].as_str() == Some("7"),
+        widget["on_hand_quantity"].as_str() == Some(expected_stock),
         "the item's on hand is the stock ledger",
     )?;
     check(
-        widget["demand_quantity"].as_str() == Some("10"),
-        "the item's open demand is the confirmed sales order",
+        widget["demand_quantity"].as_str() == Some("9"),
+        "the item's open demand is 16 ordered minus 7 delivered",
     )?;
     check(
         list["unassigned_supply"]["lines"].as_i64().unwrap_or(0) >= 1,
@@ -673,13 +874,19 @@ pub async fn run(url: &str) -> Result<()> {
         })?;
     drop(read_db);
     let detail = detail["result"].clone();
+    let demand_lines = detail["demand"].as_array().ok_or(Error::Invalid)?;
+    let open: Vec<&str> = demand_lines
+        .iter()
+        .filter_map(|line| line["open"].as_str())
+        .collect();
     check(
-        detail["demand"]
+        open == ["7", "2"],
+        "each order line keeps its own open demand (10-3 and 6-4)",
+    )?;
+    check(
+        detail["supply"]
             .as_array()
             .is_some_and(|lines| !lines.is_empty())
-            && detail["supply"]
-                .as_array()
-                .is_some_and(|lines| !lines.is_empty())
             && detail["stock"]
                 .as_array()
                 .is_some_and(|lines| !lines.is_empty()),
@@ -717,10 +924,19 @@ pub async fn run(url: &str) -> Result<()> {
         check(false, "timed out waiting for the re-delivery")
     })
     .await?;
-    let (events_after, demand_after, stock_after) = counts(&checking).await?;
+    let (events_after, demand_after, stock_after, fulfilment_after) = counts(&checking).await?;
     check(
-        (events_after, demand_after.as_str(), stock_after.as_str())
-            == (events_before, demand_before.as_str(), stock_before.as_str()),
+        (
+            events_after,
+            demand_after.as_str(),
+            stock_after.as_str(),
+            fulfilment_after.as_str(),
+        ) == (
+            events_before,
+            demand_before.as_str(),
+            stock_before.as_str(),
+            fulfilment_before.as_str(),
+        ),
         "re-delivering the same event changes no count",
     )?;
 
@@ -734,13 +950,20 @@ pub async fn run(url: &str) -> Result<()> {
     )
     .await?;
     db.release();
-    let (events_rebuilt, demand_rebuilt, stock_rebuilt) = counts(&checking).await?;
+    let (events_rebuilt, demand_rebuilt, stock_rebuilt, fulfilment_rebuilt) =
+        counts(&checking).await?;
     check(
         (
             events_rebuilt,
             demand_rebuilt.as_str(),
             stock_rebuilt.as_str(),
-        ) == (events_before, demand_before.as_str(), stock_before.as_str()),
+            fulfilment_rebuilt.as_str(),
+        ) == (
+            events_before,
+            demand_before.as_str(),
+            stock_before.as_str(),
+            fulfilment_before.as_str(),
+        ),
         "a rebuild from scratch reproduces the same projection",
     )?;
 

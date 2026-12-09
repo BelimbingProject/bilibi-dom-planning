@@ -105,7 +105,10 @@ pub(crate) async fn apply(
         )
         .await?;
     if live.is_none() {
-        return Err(Error::NotFound);
+        // A company deleted after its events were recorded must not block the
+        // tenant's rebuild or retry a delivery forever. The inbox row is the
+        // acknowledgement; the skipped count is read from it.
+        return Ok(Vec::new());
     }
     match event.name {
         "commerce/sales.order_status_changed" => {
@@ -330,6 +333,13 @@ async fn purchase_order(
         if quantity < Decimal::ZERO {
             return Err(Error::Invalid);
         }
+        let received = match line.get("received_quantity") {
+            None | Some(Value::Null) => Decimal::ZERO,
+            Some(value) => decimal(Some(value), "received_quantity")?,
+        };
+        if received < Decimal::ZERO || received > quantity {
+            return Err(Error::Invalid);
+        }
         let unit = text(line.get("unit"), 32)?;
         let state = if superseded {
             "superseded"
@@ -340,11 +350,12 @@ async fn purchase_order(
             .query_opt(
                 "INSERT INTO planning_projections_supply \
                  (tenant_id, company_id, source, source_id, source_number, line_ref, item_ref, \
-                  description, unit, quantity, status, revision, event_id) \
-                 VALUES ($1,$2,'purchase_order',$3,$4,$5,'','',$6,$7,$8,$9,$10) \
+                  description, unit, quantity, received_quantity, status, revision, event_id) \
+                 VALUES ($1,$2,'purchase_order',$3,$4,$5,'','',$6,$7,$8,$9,$10,$11) \
                  ON CONFLICT (tenant_id, company_id, source, source_id, line_ref) DO UPDATE SET \
                    source_number = EXCLUDED.source_number, unit = EXCLUDED.unit, \
-                   quantity = EXCLUDED.quantity, status = EXCLUDED.status, \
+                   quantity = EXCLUDED.quantity, received_quantity = EXCLUDED.received_quantity, \
+                   status = EXCLUDED.status, \
                    revision = EXCLUDED.revision, event_id = EXCLUDED.event_id, updated_at = now() \
                  WHERE planning_projections_supply.revision <= EXCLUDED.revision \
                  RETURNING id",
@@ -356,6 +367,7 @@ async fn purchase_order(
                     &line_id.to_string(),
                     &unit,
                     &quantity,
+                    &received,
                     &state,
                     &event_id,
                     &event_id,
@@ -495,11 +507,45 @@ async fn transfer(
         )
         .await?;
     if let Some(row) = row {
-        return Ok(vec![change(
+        let mut changes = vec![change(
             "supply",
             row.get(0),
             json!({"source": source, "source_id": source_id, "item_ref": item_ref, "quantity": quantity.to_string(), "status": status}),
-        )]);
+        )];
+        if source == "transfer_receipt" {
+            let movement_ref = format!("transfer_receipt:{line_id}");
+            let location = match payload.get("destination_location_code") {
+                None | Some(Value::Null) => None,
+                value => Some(text(value, 64)?),
+            };
+            let stock = sql
+                .query_opt(
+                    "INSERT INTO planning_projections_stock \
+                     (tenant_id, company_id, movement_ref, source, item_ref, item_id, lot_code, \
+                      location_code, movement_kind, quantity, unit, event_id) \
+                     VALUES ($1,$2,$3,'warehouse_transfer',$4,NULL,NULL,$5,'transfer_receipt',$6,$7,$8) \
+                     ON CONFLICT (tenant_id, company_id, movement_ref) DO NOTHING RETURNING id",
+                    &[
+                        &tenant,
+                        &company,
+                        &movement_ref,
+                        &item_ref,
+                        &location,
+                        &quantity,
+                        &unit,
+                        &event_id,
+                    ],
+                )
+                .await?;
+            if let Some(stock) = stock {
+                changes.push(change(
+                    "stock",
+                    stock.get(0),
+                    json!({"movement_ref": movement_ref, "item_ref": item_ref, "quantity": quantity.to_string(), "movement_kind": "transfer_receipt"}),
+                ));
+            }
+        }
+        return Ok(changes);
     }
     Ok(Vec::new())
 }

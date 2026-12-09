@@ -59,6 +59,7 @@ impl Page<Scope, Error> for Pages {
                         records::items(&**client, scope.tenant(), company, &search, 100, 0).await?;
                     let unassigned =
                         records::unassigned_supply(&**client, scope.tenant(), company).await?;
+                    let skipped_events = records::skipped_events(&**client, scope.tenant()).await?;
                     let view = ListView {
                         company: company.to_string(),
                         search_field: bilibi_ui::Field::named("search")
@@ -68,6 +69,7 @@ impl Page<Scope, Error> for Pages {
                         no_company: false,
                         items: items.iter().map(ItemRow::of).collect(),
                         unassigned: UnassignedRow::of(&unassigned),
+                        skipped_events,
                     };
                     Ok(PageBody {
                         html: view.render().map_err(|_| Error::Internal)?,
@@ -105,6 +107,7 @@ struct ListView {
     no_company: bool,
     items: Vec<ItemRow>,
     unassigned: UnassignedRow,
+    skipped_events: i64,
 }
 
 impl ListView {
@@ -115,6 +118,7 @@ impl ListView {
             no_company: true,
             items: Vec::new(),
             unassigned: UnassignedRow::default(),
+            skipped_events: 0,
         }
     }
 }
@@ -145,24 +149,27 @@ impl ItemRow {
 
 #[derive(Default)]
 struct UnassignedRow {
-    purchase_order_quantity: String,
-    goods_receipt_quantity: String,
+    ordered: String,
+    received: String,
+    open: String,
+    receipts: String,
     lines: i64,
 }
 
 impl UnassignedRow {
     fn of(value: &serde_json::Value) -> Self {
+        let text = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("0")
+                .to_owned()
+        };
         Self {
-            purchase_order_quantity: value
-                .get("purchase_order_quantity")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("0")
-                .to_owned(),
-            goods_receipt_quantity: value
-                .get("goods_receipt_quantity")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("0")
-                .to_owned(),
+            ordered: text("purchase_order_ordered_quantity"),
+            received: text("purchase_order_received_quantity"),
+            open: text("purchase_order_open_quantity"),
+            receipts: text("goods_receipt_quantity"),
             lines: value
                 .get("lines")
                 .and_then(serde_json::Value::as_i64)

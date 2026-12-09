@@ -91,6 +91,7 @@ CREATE TABLE planning_projections_supply (
   description varchar(500) NOT NULL DEFAULT '',
   unit varchar(32) NOT NULL DEFAULT '',
   quantity numeric(20, 4) NOT NULL,
+  received_quantity numeric(20, 4) NOT NULL DEFAULT 0,
   status varchar(20) NOT NULL,
   revision bigint NOT NULL DEFAULT 0,
   event_id bigint NOT NULL,
@@ -98,7 +99,8 @@ CREATE TABLE planning_projections_supply (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_supply_key
     UNIQUE (tenant_id, company_id, source, source_id, line_ref),
-  CONSTRAINT planning_projections_supply_quantity CHECK (quantity >= 0)
+  CONSTRAINT planning_projections_supply_quantity CHECK (quantity >= 0),
+  CONSTRAINT planning_projections_supply_received CHECK (received_quantity >= 0)
 );
 CREATE INDEX planning_projections_supply_item_index
   ON planning_projections_supply (tenant_id, company_id, item_ref);

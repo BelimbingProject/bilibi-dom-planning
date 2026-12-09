@@ -45,7 +45,8 @@ fn rebuild_schema() -> Value {
 fn list_output() -> Value {
     json!({"type":"object","properties":{
         "items":{"type":"array","items":{"type":"object"}},
-        "unassigned_supply":{"type":"object"}}})
+        "unassigned_supply":{"type":"object"},
+        "skipped_events":{"type":"integer"}}})
 }
 
 fn record_output() -> Value {
@@ -80,12 +81,15 @@ impl ReadHandler for ItemList {
                 .and_then(Value::as_i64)
                 .unwrap_or(DEFAULT_LIMIT);
             let offset = input.get("offset").and_then(Value::as_i64).unwrap_or(0);
-            let (items, unassigned) = if let Some(tx) = client.transaction() {
+            let (items, unassigned, skipped) = if let Some(tx) = client.transaction() {
                 (
                     records::items(tx, scope.tenant(), company, search, limit, offset)
                         .await
                         .map_err(Error::from)?,
                     records::unassigned_supply(tx, scope.tenant(), company)
+                        .await
+                        .map_err(Error::from)?,
+                    records::skipped_events(tx, scope.tenant())
                         .await
                         .map_err(Error::from)?,
                 )
@@ -98,11 +102,15 @@ impl ReadHandler for ItemList {
                     records::unassigned_supply(sql, scope.tenant(), company)
                         .await
                         .map_err(Error::from)?,
+                    records::skipped_events(sql, scope.tenant())
+                        .await
+                        .map_err(Error::from)?,
                 )
             };
             Ok(json!({
                 "items": items.iter().map(ItemSummary::to_json).collect::<Vec<_>>(),
                 "unassigned_supply": unassigned,
+                "skipped_events": skipped,
             })
             .into())
         })

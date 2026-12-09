@@ -33,7 +33,7 @@ tables are additive: later slices add tables and columns, never reset them.
 | `commerce/sales.order_status_changed` | `company_id`, `order_id`, `order_number`, `revision`, `order_status`, `lines[].line_number`, `.product_id`, `.product_code`, `.description`, `.unit`, `.quantity` |
 | `commerce/sales.delivery_delivered` | `company_id`, `delivery_id`, `delivery_number`, `order_id`, `part_index`, `lines[].order_line_number`, `.quantity` |
 | `commerce/sales.return_received` | `company_id`, `return_id`, `return_number`, `order_id`, `part_index`, `lines[].order_line_number`, `.quantity` |
-| `supply_chain/purchasing.order_approved`, `.order_amended`, `.order_status_changed` | `company_id`, `order_id`, `order_number`, `order_status`, `lines[].id`, `.quantity`, `.unit`, `.superseded_by_amendment_id` |
+| `supply_chain/purchasing.order_approved`, `.order_amended`, `.order_status_changed` | `company_id`, `order_id`, `order_number`, `order_status`, `lines[].id`, `.quantity`, `.received_quantity`, `.unit`, `.superseded_by_amendment_id` |
 | `supply_chain/receiving.goods_received`, `.receipt_reversed` | `company_id`, `receipt_id`, `receipt_number`, `kind`, `line.id`, `.description`, `.unit`, `.received_quantity` |
 | `supply_chain/warehouse.shipment_shipped` | `company_id`, `shipment_id`, `shipment_number`, `line.id`, `.item_ref`, `.description`, `.unit`, `.quantity` |
 | `supply_chain/warehouse.receipt_received` | `company_id`, `receipt_id`, `receipt_number`, `line.id`, `.item_ref`, `.description`, `.unit`, `.quantity` |
@@ -69,10 +69,18 @@ rebuilds and compares again.
 `item_ref`. Both require `planning.projections.view` on a company the person can
 work in, and return exact decimal strings:
 
-- demand: open sales-order quantity per item;
-- supply: open purchase, receipt and transfer quantities per item;
-- on hand: the sum of the stock ledger per item;
-- BOM components and routing operations.
+- demand: open sales-order quantity per item (ordered minus delivered plus
+  returned, per order line);
+- supply: open commitments per item, counting each physical good once: a
+  purchase-order line is ordered minus received (never below zero), and a
+  transfer line is shipped minus received, so a shipped transfer is in supply
+  until its receipt moves it to on hand;
+- on hand: the sum of the stock ledger per item, which holds valued Factory
+  movements and received transfers;
+- BOM components and routing operations;
+- skipped events: kept inbox rows whose company is no longer live. They are
+  acknowledged and never folded, so one deleted company cannot block a
+  rebuild or retry a delivery forever.
 
 Supply lines whose publisher carries no item reference are kept and reported
 under `unassigned_supply` rather than dropped.
@@ -100,9 +108,11 @@ Planning lists these instead of reaching into another Domain:
    unassigned supply. Adding `external_item_ref` to those payloads would let
    Planning place them on an item.
 3. **Factory stock events are valued postings, not every movement.** A movement
-   with zero cost records no event, so on hand is the valued stock, not the
-   physical count. A stock-movement event from Factory inventory would close
-   that gap.
+   with zero cost records no event, so the Factory part of on hand is valued
+   stock, not the physical count; received transfers are physical. A
+   stock-movement event from Factory inventory, and a rule that stops a
+   transfer receipt and a later Factory valuation from counting the same goods
+   twice, would close that gap.
 4. **Sales demand is not netted against deliveries of cancelled documents.**
    Deliveries and returns are netted as published; a cancelled delivery's own
    reversal event is not projected yet.
