@@ -53,8 +53,8 @@ A run is one row in `planning_mrp_runs` with its input snapshot as JSON, plus:
 
 - `planning_mrp_run_lines`: every planned item, with gross, on hand, supply,
   safety stock, net and planned quantity, need and start dates;
-- `planning_mrp_messages`: what could not be planned (no BOM, BOM cycle, item
-  or depth limit);
+- `planning_mrp_messages`: what could not be planned (no BOM, BOM cycle,
+  depth limit, item limit, quantity precision);
 - `planning_mrp_planned_orders`: the actionable orders, each with a version.
 
 Runs are never edited. Repeating a run creates a new one with the same inputs.
