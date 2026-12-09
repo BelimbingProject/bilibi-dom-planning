@@ -1,0 +1,37 @@
+{#- MRP runs. Header, tables and dialogs are typed models rendered by
+    src/web.rs; this file lays them out and draws the run form. -#}
+{%- import "components.html" as ui -%}
+{%- import "forms.html" as forms -%}
+<div data-shared-ui>
+{% call ui::page(id="planning-mrp-runs") %}
+{%- if no_company %}
+{% call ui::card(id="planning-mrp-no-desk", title="No desk yet") %}
+<p>You are signed in, but you have no company desk. Ask someone who manages company access to give you a desk, then switch to it in the top bar.</p>
+{% endcall %}
+{%- else %}
+{{ header|safe }}
+{{ flash|safe }}
+{% if !notice.is_empty() %}<p role="status" class="mb-2 text-sm text-warning-ink">{{ notice }}</p>{% endif %}
+{% call ui::card(id="planning-mrp-run-card", title="Run MRP") %}
+<p class="mb-3 text-sm text-ink-muted">Explode open demand through the BOM, net on hand and open supply, and record the planned orders. It reads only Planning's own projections; a make item with no projected BOM is reported in the run's messages instead of being exploded as zero.</p>
+{% call forms::form(id="planning-mrp-run-form", event="run") %}
+<div class="grid gap-x-3 sm:grid-cols-2 lg:grid-cols-3">
+{%- for field in run_fields %}{% call forms::input(field=field) %}{% endcall %}{% endfor %}
+</div>
+<div class="mt-3">
+{% call ui::button(button_type="submit", variant=bilibi_ui::ButtonVariant::Primary, working="Planning…") %}Run MRP{% endcall %}
+</div>
+{% endcall %}
+{% endcall %}
+{% call ui::card(id="planning-mrp-runs-card", title="Runs", inner_class="p-0", class="mt-3") %}
+{{ runs_table|safe }}
+{{ runs_pagination|safe }}
+{% endcall %}
+{% call ui::card(id="planning-mrp-policies-card", title="Item planning policy", inner_class="p-0", class="mt-3") %}
+<p class="px-2 py-1 text-xs text-ink-subtle">A missing row uses the run's defaults: source auto (make when the item has a BOM, otherwise buy), no lead time, lot for lot, no minimum and no safety stock.</p>
+{{ policies_table|safe }}
+{% endcall %}
+{{ dialogs|safe }}
+{%- endif %}
+{% endcall %}
+</div>

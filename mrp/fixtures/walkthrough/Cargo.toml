@@ -1,0 +1,33 @@
+# Planning MRP walkthrough: example-only, run against a disposable database.
+# Discovery ignores `fixtures/`; `mrp/Cargo.toml` lists this crate as a
+# dev-dependency so mounted CI lints and builds it as a workspace member.
+[package]
+name = "bilibi-planning-mrp-walkthrough"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bilibi-agent-api.workspace = true
+bilibi-authz.workspace = true
+bilibi-base.workspace = true
+bilibi-core.workspace = true
+bilibi-database.workspace = true
+bilibi-database-pool.workspace = true
+bilibi-domains.workspace = true
+bilibi-extensions.workspace = true
+bilibi-module-registry.workspace = true
+bilibi-person.workspace = true
+bilibi-planning-mrp = { path = "../.." }
+bilibi-tenancy.workspace = true
+bilibi-ui.workspace = true
+bilibi-user.workspace = true
+bilibi-walkthrough-fixture = { path = "../../../../../../fixtures/walkthrough" }
+bilibi-web.workspace = true
+jiff.workspace = true
+rust_decimal.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
