@@ -20,7 +20,7 @@ Six projection tables, the state row and the inbox:
 | `planning_projections_supply` | Open commitments from purchase orders, goods receipts and transfers. |
 | `planning_projections_stock` | A signed valued-movement ledger. On hand is its sum. |
 | `planning_projections_bom` | Formula/BOM lines; `planning/mrp` reads them. |
-| `planning_projections_routing` | Routing operations, ready for PLN-SEQ-1. |
+| `planning_projections_routing` | Routing operations; `planning/sequencing` reads them. |
 | `planning_projections_state` | One row per tenant: the last folded event and the last rebuild. |
 
 All rows carry `tenant_id`, and every business row carries `company_id`. The

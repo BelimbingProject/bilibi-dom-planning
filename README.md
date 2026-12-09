@@ -54,14 +54,32 @@ The MRP engine, `planning/mrp` (the AX `MasterPlan` and `ForPlan` work):
 - **Pages:** `/planning/mrp` records runs and item policies;
   `/planning/mrp/{run}` shows one run's planned orders with firm and cancel.
 
-## What comes next
+## What PLN-SEQ-1 adds
 
-- **PLN-SEQ-1, machine sequencing:** finite capacity reservation and
-  attribute-based sequencing of operations across work centres (the AX
-  `SeqPlan3` and `SeqPlan14` work), reading the routing projection this slice
-  already keeps.
+Machine sequencing, `planning/sequencing` (the AX `SeqPlan3` and `SeqPlan14`
+work):
 
-Both read the projections built here; neither needs to reach into another
+- **Finite capacity:** machines with a default daily capacity and a calendar
+  that can override or close a day. Planned orders from an MRP run are placed
+  day by day without exceeding capacity; overflow goes to the next day or is
+  reported unscheduled with its reason, never dropped.
+- **Attribute-based sequencing:** sequence attributes on planned orders
+  (colour, material…) and a changeover matrix an operator sets. Within a
+  machine and day, jobs are ordered to minimise changeover - exactly for a
+  small day, greedily for a larger one.
+- **Recorded and repeatable:** every schedule keeps its whole input snapshot,
+  so the same inputs give the same schedule again.
+- **Capacity reservations:** firming a job keeps its machine and day in later
+  schedules (a new schedule carries the reservation forward); unfirming
+  releases it. Only one schedule holds it at a time.
+- **Honest gaps:** Factory publishes no machine or routing event yet, so
+  machines and attributes are Planning-owned data and an operation without
+  routing is reported, never given silent zero minutes.
+- **Pages:** `/planning/sequencing` records schedules and curates machines,
+  calendar, attributes and the matrix; `/planning/sequencing/{schedule}` shows
+  one schedule per machine with firm and unfirm, and the unscheduled list.
+
+All three slices read the projections built here and never reach into another
 Domain.
 
 ## Running it
@@ -104,6 +122,11 @@ mrp/                         the MRP engine, bilibi-planning-mrp
   src/                       the engine, inputs, reads, writes, operations, pages
   templates/                 the runs page and one run page
   fixtures/walkthrough/      the 3-level explosion, composed and isolated
+sequencing/                  machine sequencing, bilibi-planning-sequencing
+  migrations/                planning-sequencing-001-sequencing
+  src/                       the engine, inputs, reads, writes, operations, pages
+  templates/                 the schedules page and one schedule page
+  fixtures/walkthrough/      capacity, changeover and overflow, composed and isolated
 ```
 
 See `projections/README.md` for the events read, the payload fields used, and
