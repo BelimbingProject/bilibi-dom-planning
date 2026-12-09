@@ -22,8 +22,8 @@ pub use engine::{
 };
 pub use inputs::ScheduleInput;
 pub use reads::{
-    AttributeRow, CalendarRow, ChangeoverRow, JobRow, MachineRow, MrpRunRow, PlannedOrderRow,
-    ScheduleSummary,
+    AttributeRow, CalendarRow, ChangeoverRow, DayRow, JobRow, MachineRow, MrpRunRow,
+    PlannedOrderRow, ScheduleSummary,
 };
 pub use writes::{AttributeInput, CalendarInput, ChangeoverInput, MachineInput};
 

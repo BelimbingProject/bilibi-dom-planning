@@ -92,13 +92,7 @@ pub async fn load(
                 .insert(date(&row.get::<_, String>(1))?, row.get(2));
         }
     }
-    // First machine by reference covers a work centre shared by several.
-    let mut by_work_centre: BTreeMap<String, String> = BTreeMap::new();
-    for machine in machines.values() {
-        by_work_centre
-            .entry(machine.work_centre_ref.clone())
-            .or_insert_with(|| machine.machine_ref.clone());
-    }
+    // A work centre may be covered by several machines; the engine picks one.
 
     let mut attributes: BTreeMap<i64, Attributes> = BTreeMap::new();
     for row in client
@@ -163,7 +157,8 @@ pub async fn load(
              LEFT JOIN planning_projections_routing r \
                ON r.tenant_id=o.tenant_id AND r.company_id=o.company_id \
               AND r.item_ref=o.item_ref \
-             WHERE o.tenant_id=$1 AND o.company_id=$2 AND o.run_id=$3 AND o.status='planned' \
+             WHERE o.tenant_id=$1 AND o.company_id=$2 AND o.run_id=$3 \
+               AND o.status='planned' AND o.order_kind='batch' \
              ORDER BY o.id, r.operation_number",
             &[&tenant, &company, &input.mrp_run_id],
         )
@@ -182,6 +177,7 @@ pub async fn load(
                 order_number: row.get(1),
                 item_ref: row.get(2),
                 machine_ref: String::new(),
+                work_centre_ref: String::new(),
                 minutes: Decimal::ZERO,
                 need_date: date(&row.get::<_, String>(3))?,
                 attributes: job_attributes,
@@ -197,10 +193,8 @@ pub async fn load(
             operation_number,
             order_number: row.get(1),
             item_ref: row.get(2),
-            machine_ref: by_work_centre
-                .get(&work_centre)
-                .cloned()
-                .unwrap_or_default(),
+            machine_ref: String::new(),
+            work_centre_ref: work_centre,
             minutes: setup + run,
             need_date: date(&row.get::<_, String>(3))?,
             attributes: job_attributes.clone(),

@@ -60,8 +60,11 @@ pub struct Job {
     pub operation_number: i32,
     pub order_number: String,
     pub item_ref: String,
-    /// The resolved machine, empty when no machine covers its work centre.
+    /// The exact machine when one is fixed, empty when the work centre chooses
+    /// among its machines.
     pub machine_ref: String,
+    /// The routing operation's work centre; several machines may cover it.
+    pub work_centre_ref: String,
     pub minutes: Decimal,
     pub need_date: Date,
     pub attributes: Attributes,
@@ -355,9 +358,19 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
         })
         .collect();
 
-    // Firmed jobs keep their machine and day; everything else is free.
+    let mut chain: BTreeMap<i64, Vec<&Job>> = BTreeMap::new();
+    for job in &snapshot.jobs {
+        chain.entry(job.planned_order_id).or_default().push(job);
+    }
+    for operations in chain.values_mut() {
+        operations.sort_by_key(|job| job.operation_number);
+    }
+
     let mut pinned: BTreeMap<String, BTreeMap<Date, Vec<&Job>>> = BTreeMap::new();
-    let mut free_by_machine: BTreeMap<String, Vec<&Job>> = BTreeMap::new();
+    let mut remaining: Vec<&Job> = Vec::new();
+    let mut placed: BTreeMap<(i64, i32), Date> = BTreeMap::new();
+    let mut deadlines: BTreeMap<(i64, i32), Date> = BTreeMap::new();
+
     for (index, job) in snapshot.jobs.iter().enumerate() {
         if index >= MAX_JOBS {
             sequence.unscheduled.push(unscheduled(
@@ -389,7 +402,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
             ));
             continue;
         }
-        if let Some(reservation) = reserved.get(&(job.planned_order_id, job.operation_number)) {
+        if let Some(reservation) = reserved.get(&job_key(job)) {
             if days.contains(&reservation.day)
                 && snapshot.machines.contains_key(&reservation.machine_ref)
             {
@@ -399,10 +412,19 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
                     .entry(reservation.day)
                     .or_default()
                     .push(job);
-                continue;
+            } else {
+                sequence.unscheduled.push(unscheduled(
+                    job,
+                    "firmed_elsewhere",
+                    format!(
+                        "Firmed on {} for {}, outside this schedule's horizon or machines.",
+                        reservation.machine_ref, reservation.day
+                    ),
+                ));
             }
+            continue;
         }
-        if !snapshot.machines.contains_key(&job.machine_ref) {
+        if matching_machines(&snapshot.machines, job).is_empty() {
             sequence.unscheduled.push(unscheduled(
                 job,
                 "no_machine",
@@ -410,105 +432,232 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
             ));
             continue;
         }
-        free_by_machine
-            .entry(job.machine_ref.clone())
-            .or_default()
-            .push(job);
+        remaining.push(job);
     }
 
-    for (machine_ref, machine) in &snapshot.machines {
-        let mut candidates = free_by_machine.remove(machine_ref).unwrap_or_default();
-        candidates.sort_by(|a, b| priority(a, b));
-        let largest_day = days
+    for day in &days {
+        let mut states: BTreeMap<String, DayState> = snapshot
+            .machines
             .iter()
-            .map(|day| machine.capacity(*day))
-            .max()
-            .unwrap_or(Decimal::ZERO);
-        let pinned_days = pinned.get(machine_ref);
+            .map(|(machine_ref, machine)| {
+                (
+                    machine_ref.clone(),
+                    DayState {
+                        capacity: machine.capacity(*day),
+                        ..DayState::default()
+                    },
+                )
+            })
+            .collect();
 
-        for day in &days {
-            let capacity = machine.capacity(*day);
-            let mut reserved_jobs: Vec<&Job> = pinned_days
-                .and_then(|by_day| by_day.get(day))
-                .cloned()
-                .unwrap_or_default();
-            reserved_jobs.sort_by(|a, b| priority(a, b));
-
-            let mut placements = Vec::new();
-            let mut minutes = Decimal::ZERO;
-            let mut setup_total = Decimal::ZERO;
-            let mut last: Option<Attributes> = None;
-            for job in &reserved_jobs {
-                let setup = match &last {
+        for (machine_ref, by_day) in &pinned {
+            let Some(state) = states.get_mut(machine_ref) else {
+                continue;
+            };
+            let mut jobs = by_day.get(day).cloned().unwrap_or_default();
+            jobs.sort_by(|a, b| priority(a, b));
+            for job in jobs {
+                let setup = match &state.last {
                     Some(attributes) => {
                         changeover(&snapshot.changeovers, attributes, &job.attributes)
                     }
                     None => Decimal::ZERO,
                 };
-                minutes += job.minutes;
-                setup_total += setup;
-                last = Some(job.attributes.clone());
-                placements.push(Placement {
+                state.minutes += job.minutes;
+                state.setup_total += setup;
+                state.last = Some(job.attributes.clone());
+                let position = i32::try_from(state.placements.len() + 1).unwrap_or(i32::MAX);
+                state.placements.push(Placement {
                     planned_order_id: job.planned_order_id,
                     operation_number: job.operation_number,
                     order_number: job.order_number.clone(),
                     item_ref: job.item_ref.clone(),
                     machine_ref: machine_ref.clone(),
                     day: *day,
-                    position: i32::try_from(placements.len() + 1).unwrap_or(i32::MAX),
+                    position,
                     minutes: job.minutes,
                     changeover_minutes: setup,
                     attributes: job.attributes.clone(),
                     reserved: true,
                 });
+                placed.insert(job_key(job), *day);
+                if let Some(operations) = chain.get(&job.planned_order_id) {
+                    for earlier in operations
+                        .iter()
+                        .filter(|earlier| earlier.operation_number < job.operation_number)
+                    {
+                        let key = job_key(earlier);
+                        if !placed.contains_key(&key) {
+                            deadlines
+                                .entry(key)
+                                .and_modify(|deadline| *deadline = (*deadline).min(*day))
+                                .or_insert(*day);
+                        }
+                    }
+                }
             }
-
-            let remaining = (capacity - minutes - setup_total).max(Decimal::ZERO);
-            let chosen = order_day(&candidates, remaining, last.as_ref(), &snapshot.changeovers);
-            let mut taken = vec![false; candidates.len()];
-            for (index, setup) in chosen {
-                taken[index] = true;
-                let job = candidates[index];
-                minutes += job.minutes;
-                setup_total += setup;
-                placements.push(Placement {
-                    planned_order_id: job.planned_order_id,
-                    operation_number: job.operation_number,
-                    order_number: job.order_number.clone(),
-                    item_ref: job.item_ref.clone(),
-                    machine_ref: machine_ref.clone(),
-                    day: *day,
-                    position: i32::try_from(placements.len() + 1).unwrap_or(i32::MAX),
-                    minutes: job.minutes,
-                    changeover_minutes: setup,
-                    attributes: job.attributes.clone(),
-                    reserved: false,
-                });
-            }
-            let mut index = 0;
-            candidates.retain(|_| {
-                let keep = !taken[index];
-                index += 1;
-                keep
-            });
-
-            if placements.is_empty() {
-                continue;
-            }
-            sequence.changeover_minutes += setup_total;
-            sequence.days.push(DayPlan {
-                machine_ref: machine_ref.clone(),
-                day: *day,
-                capacity,
-                minutes,
-                changeover_minutes: setup_total,
-                over_capacity: minutes + setup_total > capacity,
-                placements,
-            });
         }
 
-        for job in candidates {
-            let (reason, detail) = if job.minutes > largest_day {
+        loop {
+            let mut groups: BTreeMap<JobGroup, Vec<&Job>> = BTreeMap::new();
+            for &job in &remaining {
+                if !ready(job, &chain, &placed) {
+                    continue;
+                }
+                if deadlines
+                    .get(&job_key(job))
+                    .is_some_and(|deadline| day >= deadline)
+                {
+                    continue;
+                }
+                let group = if job.work_centre_ref.is_empty() {
+                    JobGroup::Machine(job.machine_ref.clone())
+                } else {
+                    JobGroup::WorkCentre(job.work_centre_ref.clone())
+                };
+                groups.entry(group).or_default().push(job);
+            }
+            if groups.is_empty() {
+                break;
+            }
+            let mut placed_any = false;
+            for (group, mut jobs) in groups {
+                jobs.sort_by(|a, b| priority(a, b));
+                let machine_refs: Vec<String> = match &group {
+                    JobGroup::WorkCentre(work_centre) => snapshot
+                        .machines
+                        .values()
+                        .filter(|machine| &machine.work_centre_ref == work_centre)
+                        .map(|machine| machine.machine_ref.clone())
+                        .collect(),
+                    JobGroup::Machine(machine_ref) => vec![machine_ref.clone()],
+                };
+                let mut loads: BTreeMap<String, Decimal> = machine_refs
+                    .iter()
+                    .map(|machine_ref| {
+                        let state = &states[machine_ref];
+                        (machine_ref.clone(), state.minutes + state.setup_total)
+                    })
+                    .collect();
+                let mut assigned: BTreeMap<String, Vec<&Job>> = BTreeMap::new();
+                for job in jobs {
+                    let mut choice: Option<String> = None;
+                    for machine_ref in &machine_refs {
+                        let state = &states[machine_ref];
+                        let room = state.capacity - state.minutes - state.setup_total;
+                        let setup = match &state.last {
+                            Some(attributes) => {
+                                changeover(&snapshot.changeovers, attributes, &job.attributes)
+                            }
+                            None => Decimal::ZERO,
+                        };
+                        if room < setup + job.minutes {
+                            continue;
+                        }
+                        let better = match &choice {
+                            None => true,
+                            Some(chosen) => {
+                                loads[machine_ref] < loads[chosen]
+                                    || (loads[machine_ref] == loads[chosen] && machine_ref < chosen)
+                            }
+                        };
+                        if better {
+                            choice = Some(machine_ref.clone());
+                        }
+                    }
+                    if let Some(machine_ref) = choice {
+                        let setup = match &states[&machine_ref].last {
+                            Some(attributes) => {
+                                changeover(&snapshot.changeovers, attributes, &job.attributes)
+                            }
+                            None => Decimal::ZERO,
+                        };
+                        *loads.get_mut(&machine_ref).expect("chosen machine") +=
+                            setup + job.minutes;
+                        assigned.entry(machine_ref).or_default().push(job);
+                    }
+                }
+                for (machine_ref, jobs) in assigned {
+                    let state = states.get_mut(&machine_ref).expect("assigned machine");
+                    let room =
+                        (state.capacity - state.minutes - state.setup_total).max(Decimal::ZERO);
+                    let chosen = order_day(&jobs, room, state.last.as_ref(), &snapshot.changeovers);
+                    for (index, setup) in chosen {
+                        let job = jobs[index];
+                        state.minutes += job.minutes;
+                        state.setup_total += setup;
+                        state.last = Some(job.attributes.clone());
+                        let position =
+                            i32::try_from(state.placements.len() + 1).unwrap_or(i32::MAX);
+                        state.placements.push(Placement {
+                            planned_order_id: job.planned_order_id,
+                            operation_number: job.operation_number,
+                            order_number: job.order_number.clone(),
+                            item_ref: job.item_ref.clone(),
+                            machine_ref: machine_ref.clone(),
+                            day: *day,
+                            position,
+                            minutes: job.minutes,
+                            changeover_minutes: setup,
+                            attributes: job.attributes.clone(),
+                            reserved: false,
+                        });
+                        placed.insert(job_key(job), *day);
+                        placed_any = true;
+                    }
+                }
+            }
+            remaining.retain(|job| !placed.contains_key(&job_key(job)));
+            if !placed_any {
+                break;
+            }
+        }
+
+        for (machine_ref, state) in states {
+            if state.placements.is_empty() {
+                continue;
+            }
+            sequence.changeover_minutes += state.setup_total;
+            sequence.days.push(DayPlan {
+                machine_ref,
+                day: *day,
+                capacity: state.capacity,
+                minutes: state.minutes,
+                changeover_minutes: state.setup_total,
+                over_capacity: state.minutes + state.setup_total > state.capacity,
+                placements: state.placements,
+            });
+        }
+    }
+
+    for job in remaining {
+        let key = job_key(job);
+        let (reason, detail) = if let Some(operation) = earlier_unplaced(job, &chain, &placed) {
+            (
+                "precedence",
+                format!(
+                    "Operation {operation} of this order is not placed, so this operation cannot run before it."
+                ),
+            )
+        } else if let Some(deadline) = deadlines.get(&key) {
+            (
+                "precedence",
+                format!(
+                    "It must run before the operation firmed on {deadline}, and no earlier day has room."
+                ),
+            )
+        } else {
+            let largest_day = matching_machines(&snapshot.machines, job)
+                .iter()
+                .map(|machine| {
+                    days.iter()
+                        .map(|day| machine.capacity(*day))
+                        .max()
+                        .unwrap_or(Decimal::ZERO)
+                })
+                .max()
+                .unwrap_or(Decimal::ZERO);
+            if job.minutes > largest_day {
                 (
                     "too_large",
                     format!(
@@ -525,9 +674,66 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
                         job.minutes.normalize()
                     ),
                 )
-            };
-            sequence.unscheduled.push(unscheduled(job, reason, detail));
-        }
+            }
+        };
+        sequence.unscheduled.push(unscheduled(job, reason, detail));
     }
     sequence
+}
+
+fn job_key(job: &Job) -> (i64, i32) {
+    (job.planned_order_id, job.operation_number)
+}
+
+#[derive(Default)]
+struct DayState {
+    capacity: Decimal,
+    placements: Vec<Placement>,
+    minutes: Decimal,
+    setup_total: Decimal,
+    last: Option<Attributes>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum JobGroup {
+    WorkCentre(String),
+    Machine(String),
+}
+
+fn matching_machines<'a>(machines: &'a BTreeMap<String, Machine>, job: &Job) -> Vec<&'a Machine> {
+    if !job.work_centre_ref.is_empty() {
+        machines
+            .values()
+            .filter(|machine| machine.work_centre_ref == job.work_centre_ref)
+            .collect()
+    } else {
+        machines.get(&job.machine_ref).into_iter().collect()
+    }
+}
+
+fn ready(job: &Job, chain: &BTreeMap<i64, Vec<&Job>>, placed: &BTreeMap<(i64, i32), Date>) -> bool {
+    chain
+        .get(&job.planned_order_id)
+        .map(|operations| operations.iter())
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|earlier| earlier.operation_number < job.operation_number)
+        .all(|earlier| placed.contains_key(&job_key(earlier)))
+}
+
+fn earlier_unplaced(
+    job: &Job,
+    chain: &BTreeMap<i64, Vec<&Job>>,
+    placed: &BTreeMap<(i64, i32), Date>,
+) -> Option<i32> {
+    chain
+        .get(&job.planned_order_id)
+        .map(|operations| operations.iter())
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|earlier| earlier.operation_number < job.operation_number)
+        .find(|earlier| !placed.contains_key(&job_key(earlier)))
+        .map(|earlier| earlier.operation_number)
 }

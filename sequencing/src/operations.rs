@@ -69,9 +69,15 @@ fn text(input: &Value, field: &str) -> String {
         .to_owned()
 }
 
-fn integer(input: &Value, field: &str, default: i64, max: i64) -> bilibi_agent_api::Result<i64> {
+fn integer(
+    input: &Value,
+    field: &str,
+    default: i64,
+    min: i64,
+    max: i64,
+) -> bilibi_agent_api::Result<i64> {
     let value = input.get(field).and_then(Value::as_i64).unwrap_or(default);
-    if !(0..=max).contains(&value) {
+    if !(min..=max).contains(&value) {
         return Err(bilibi_agent_api::invalid(field, "Choose a value in range."));
     }
     Ok(value)
@@ -111,7 +117,7 @@ fn schedule_input(input: &Value) -> bilibi_agent_api::Result<ScheduleInput> {
         mrp_run_id: positive(input, "mrp_run_id")?,
         as_of: inputs::date(&as_of)
             .map_err(|_| bilibi_agent_api::invalid("as_of", "Use a date like 2026-11-06."))?,
-        horizon_days: i32::try_from(integer(input, "horizon_days", 30, 365)?)
+        horizon_days: i32::try_from(integer(input, "horizon_days", 30, 1, 365)?)
             .map_err(|_| bilibi_agent_api::invalid("horizon_days", "Choose a value in range."))?,
     })
 }
@@ -191,8 +197,8 @@ impl ReadHandler for Read {
     ) -> OperationFuture<'a> {
         Box::pin(async move {
             let company = company(input)?;
-            let limit = integer(input, "limit", crate::DEFAULT_LIMIT, crate::MAX_LIMIT)?;
-            let offset = integer(input, "offset", 0, i64::MAX)?;
+            let limit = integer(input, "limit", crate::DEFAULT_LIMIT, 1, crate::MAX_LIMIT)?;
+            let offset = integer(input, "offset", 0, 0, i64::MAX)?;
             let schedule_id = match self {
                 Read::Schedule => Some(positive(input, "schedule_id")?),
                 Read::Schedules => None,
@@ -284,6 +290,12 @@ fn summary_json(schedule: &crate::ScheduleSummary) -> Value {
         "as_of": schedule.as_of, "horizon_days": schedule.horizon_days,
         "jobs": schedule.jobs, "unscheduled": schedule.unscheduled,
         "changeover_minutes": crate::quantity(schedule.changeover_minutes),
+        "days": schedule.days.iter().map(|day| json!({
+            "machine_ref": day.machine_ref, "day": day.day,
+            "capacity": crate::quantity(day.capacity),
+            "minutes": crate::quantity(day.minutes),
+            "changeover_minutes": crate::quantity(day.changeover_minutes),
+            "over_capacity": day.over_capacity})).collect::<Vec<_>>(),
         "created_at": schedule.created_at})
 }
 
@@ -571,6 +583,6 @@ inventory::submit! {
         guides: &[Guide { key: "planning.sequencing", title: "Machine sequencing",
             summary: "How finite capacity and changeover sequencing place an MRP run's orders.",
             keywords: &["sequencing", "planning", "capacity", "changeover", "machine"], capability: VIEW,
-            body: "Sequencing places an MRP run's planned orders on machines. A machine is Planning-owned data with a default daily capacity and optional calendar days (0 closes a day). Each planned order's routing operation gives its minutes and work centre; the first machine by reference covering that work centre runs it. An operation with no routing, no machine or no minutes is reported unscheduled with that reason, never dropped. Jobs are placed day by day without exceeding a machine's capacity, overflowing to later days; what the horizon cannot hold is reported with its reason. Within a machine and day the jobs are ordered to minimise changeover minutes from the changeover matrix (keyed by attribute code and value pair), set with planning.sequencing.changeover.set; sequence attributes on a planned order are set with planning.sequencing.attribute.set. Configure machines with planning.sequencing.machine.set and calendar days with planning.sequencing.calendar.set. Run with planning.sequencing.schedule.create, read with planning.sequencing.schedule.list and .get. A scheduled job is firmed with planning.sequencing.job.firm: it reserves its machine and day for later runs. Unfirm it with planning.sequencing.job.unfirm." }],
+            body: "Sequencing places an MRP run's planned batch orders on machines. A machine is Planning-owned data with a default daily capacity and optional calendar days (0 closes a day). Each planned order's routing operation gives its minutes and work centre; a work centre may be covered by several machines, and the least-loaded machine with room runs it, ties going to the lower machine reference. An operation with no routing, no machine or no minutes is reported unscheduled with that reason, never dropped. Operations of one order stay in order: a later operation is never placed on an earlier day, and if an earlier operation cannot be placed the later one is reported with precedence. Jobs are placed day by day without exceeding a machine's capacity, overflowing to later days; what the horizon cannot hold is reported with its reason. Within a machine and day the jobs are ordered to minimise changeover minutes from the changeover matrix (keyed by attribute code and value pair), set with planning.sequencing.changeover.set; sequence attributes on a planned order are set with planning.sequencing.attribute.set. Configure machines with planning.sequencing.machine.set and calendar days with planning.sequencing.calendar.set. Run with planning.sequencing.schedule.create, read with planning.sequencing.schedule.list and .get. A scheduled job is firmed with planning.sequencing.job.firm: it reserves its machine and day for later runs, and a later run whose horizon does not contain it reports it firmed elsewhere. Unfirm it with planning.sequencing.job.unfirm." }],
     })
 }

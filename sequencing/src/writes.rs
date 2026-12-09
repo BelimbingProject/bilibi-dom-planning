@@ -405,6 +405,7 @@ fn settings_json(snapshot: &crate::engine::Snapshot, input: &ScheduleInput, run:
                 "operation_number": job.operation_number,
                 "order_number": job.order_number, "item_ref": job.item_ref,
                 "machine_ref": job.machine_ref,
+                "work_centre_ref": job.work_centre_ref,
                 "minutes": job.minutes.normalize().to_string(),
                 "need_date": job.need_date.to_string(),
                 "attributes": job.attributes, "reason": job.reason})
@@ -437,6 +438,9 @@ pub async fn save_schedule(
     scope: &Scope,
     input: &ScheduleInput,
 ) -> Result<Value> {
+    if !(1..=crate::engine::MAX_HORIZON_DAYS).contains(&input.horizon_days) {
+        return Err(Error::Invalid);
+    }
     prove(tx, scope, input.company_id, RUN).await?;
     let tenant = scope.tenant();
     let company = input.company_id;
@@ -457,6 +461,17 @@ pub async fn save_schedule(
     let unscheduled = i32::try_from(sequence.unscheduled.len()).unwrap_or(i32::MAX);
     let changeover_minutes = sequence.changeover_minutes;
     let days = sequence.days.clone();
+    let day_plans = Value::Array(
+        days.iter()
+            .map(|day| {
+                json!({"machine_ref": day.machine_ref, "day": day.day.to_string(),
+                    "capacity": day.capacity.normalize().to_string(),
+                    "minutes": day.minutes.normalize().to_string(),
+                    "changeover_minutes": day.changeover_minutes.normalize().to_string(),
+                    "over_capacity": day.over_capacity})
+            })
+            .collect(),
+    );
     let missed = sequence.unscheduled.clone();
     let (schedule_id, schedule_number) = tx
         .mutate(|sql| {
@@ -466,11 +481,11 @@ pub async fn save_schedule(
                         "WITH n AS (SELECT nextval('planning_sequencing_schedules_id_seq') AS id) \
                          INSERT INTO planning_sequencing_schedules \
                            (id, tenant_id, company_id, schedule_number, mrp_run_id, as_of, \
-                            horizon_days, input, jobs, unscheduled, changeover_minutes, created_by) \
-                         SELECT id, $1, $2, 'SEQ-'||id, $3, $4::text::date, $5, $6, $7, $8, $9, $10 \
+                            horizon_days, input, jobs, unscheduled, changeover_minutes, days, created_by) \
+                         SELECT id, $1, $2, 'SEQ-'||id, $3, $4::text::date, $5, $6, $7, $8, $9, $10, $11 \
                          FROM n RETURNING id, schedule_number",
                         &[&tenant, &company, &run_id, &as_of, &horizon, &settings, &jobs,
-                          &unscheduled, &changeover_minutes, &created_by],
+                          &unscheduled, &changeover_minutes, &day_plans, &created_by],
                     )
                     .await?;
                 let schedule_id: i64 = row.get(0);

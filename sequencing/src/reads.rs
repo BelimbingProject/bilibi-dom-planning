@@ -2,6 +2,8 @@
 //! has already proved the company and the capability it needs.
 use bilibi_database::{Error, Result};
 use rust_decimal::Decimal;
+use serde_json::Value;
+use std::str::FromStr;
 use tokio_postgres::GenericClient;
 
 #[derive(Clone, Debug)]
@@ -11,6 +13,16 @@ pub struct MrpRunRow {
     pub as_of: String,
     pub horizon_days: i32,
     pub planned_orders: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct DayRow {
+    pub machine_ref: String,
+    pub day: String,
+    pub capacity: Decimal,
+    pub minutes: Decimal,
+    pub changeover_minutes: Decimal,
+    pub over_capacity: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -24,6 +36,7 @@ pub struct ScheduleSummary {
     pub jobs: i64,
     pub unscheduled: i64,
     pub changeover_minutes: Decimal,
+    pub days: Vec<DayRow>,
     pub created_at: String,
 }
 
@@ -88,7 +101,30 @@ pub struct PlannedOrderRow {
 
 const SCHEDULE_COLUMNS: &str = "s.id, s.schedule_number, s.mrp_run_id, r.run_number, \
     s.as_of::text, s.horizon_days, s.jobs::bigint, s.unscheduled::bigint, \
-    s.changeover_minutes, to_char(s.created_at, 'YYYY-MM-DD HH24:MI')";
+    s.changeover_minutes, s.days, to_char(s.created_at, 'YYYY-MM-DD HH24:MI')";
+
+fn day_rows(value: &Value) -> Vec<DayRow> {
+    value
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some(DayRow {
+                        machine_ref: row.get("machine_ref")?.as_str()?.to_owned(),
+                        day: row.get("day")?.as_str()?.to_owned(),
+                        capacity: Decimal::from_str(row.get("capacity")?.as_str()?).ok()?,
+                        minutes: Decimal::from_str(row.get("minutes")?.as_str()?).ok()?,
+                        changeover_minutes: Decimal::from_str(
+                            row.get("changeover_minutes")?.as_str()?,
+                        )
+                        .ok()?,
+                        over_capacity: row.get("over_capacity")?.as_bool()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 fn summary_row(row: tokio_postgres::Row) -> ScheduleSummary {
     ScheduleSummary {
@@ -101,7 +137,8 @@ fn summary_row(row: tokio_postgres::Row) -> ScheduleSummary {
         jobs: row.get(6),
         unscheduled: row.get(7),
         changeover_minutes: row.get(8),
-        created_at: row.get(9),
+        days: day_rows(&row.get(9)),
+        created_at: row.get(10),
     }
 }
 
@@ -378,6 +415,7 @@ pub async fn planned_orders(
         .query(
             "SELECT id, order_number, item_ref FROM planning_mrp_planned_orders \
              WHERE tenant_id=$1 AND company_id=$2 AND status='planned' \
+               AND order_kind='batch' \
                AND run_id=(SELECT max(id) FROM planning_mrp_runs \
                            WHERE tenant_id=$1 AND company_id=$2) \
              ORDER BY id LIMIT $3",

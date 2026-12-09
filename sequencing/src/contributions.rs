@@ -31,6 +31,7 @@ inventory::submit! {
         dependencies: &[
             "base/agent_api", "base/authz", "base/database", "base/menu",
             "base/module_registry", "base/tenancy", "base/ui", "core/company",
+            "planning/mrp", "planning/projections",
         ],
         migrations: &[
             ("planning-sequencing-001-sequencing", include_str!("../migrations/001-sequencing.sql")),

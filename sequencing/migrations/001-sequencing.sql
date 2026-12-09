@@ -106,6 +106,7 @@ CREATE TABLE planning_sequencing_schedules (
   jobs integer NOT NULL DEFAULT 0,
   unscheduled integer NOT NULL DEFAULT 0,
   changeover_minutes numeric(24, 6) NOT NULL DEFAULT 0,
+  days jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_by bigint,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_sequencing_schedules_number

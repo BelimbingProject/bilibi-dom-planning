@@ -1,7 +1,7 @@
 //! One schedule: its jobs per machine and day, with firm and unfirm, and what
 //! it could not place.
 use super::{
-    columns, flash_map, permits, render, state_of, Pages, JOBS_SPEC, SCHEDULE_DESCRIPTION,
+    columns, flash_map, item_id, permits, render, state_of, Pages, JOBS_SPEC, SCHEDULE_DESCRIPTION,
 };
 use crate::{
     authorize, operations, quantity,
@@ -62,8 +62,11 @@ impl SchedulePage {
                     BuiltinColumn::new("order", "Order"),
                     BuiltinColumn::new("item", "Item"),
                     BuiltinColumn::new("operation", "Op"),
+                    BuiltinColumn::new("day", "Day"),
                     BuiltinColumn::new("minutes", "Minutes"),
                     BuiltinColumn::new("changeover", "Changeover"),
+                    BuiltinColumn::new("capacity", "Used/Capacity"),
+                    BuiltinColumn::new("over", "Capacity"),
                     BuiltinColumn::new("attributes", "Attributes"),
                     BuiltinColumn::new("firm", "Reserved"),
                 ],
@@ -235,6 +238,11 @@ impl SchedulePage {
         let jobs = reads::jobs(&**client, self.tenant, self.company, self.schedule_id).await?;
         let unscheduled =
             reads::unscheduled(&**client, self.tenant, self.company, self.schedule_id).await?;
+        let day_plans: BTreeMap<(String, String), &crate::DayRow> = schedule
+            .days
+            .iter()
+            .map(|day| ((day.machine_ref.clone(), day.day.clone()), day))
+            .collect();
         self.shown = jobs.len() + unscheduled.len();
         if self.rows_changed {
             self.columns.load(&jobs, |job| {
@@ -256,6 +264,11 @@ impl SchedulePage {
         for (machine_ref, machine_jobs) in &by_machine {
             let mut rows = Vec::with_capacity(machine_jobs.len());
             for job in machine_jobs {
+                let plan = job
+                    .sequence_day
+                    .as_ref()
+                    .and_then(|day| day_plans.get(&(job.machine_ref.clone(), day.clone())))
+                    .copied();
                 let mut row =
                     FlexRow::new(format!("{}-{}", job.order_number, job.operation_number))
                         .cell(
@@ -268,11 +281,27 @@ impl SchedulePage {
                             "operation",
                             bilibi_ui::Cell::text(job.operation_number.to_string()),
                         )
+                        .cell(
+                            "day",
+                            bilibi_ui::Cell::text(job.sequence_day.clone().unwrap_or_default()),
+                        )
                         .cell("minutes", bilibi_ui::Cell::text(quantity(job.minutes)))
                         .cell(
                             "changeover",
                             bilibi_ui::Cell::text(quantity(job.changeover_minutes)),
                         )
+                        .cell(
+                            "capacity",
+                            bilibi_ui::Cell::text(match plan {
+                                Some(day) => format!(
+                                    "{}/{}",
+                                    quantity(day.minutes + day.changeover_minutes),
+                                    quantity(day.capacity)
+                                ),
+                                None => "-".to_string(),
+                            }),
+                        )
+                        .slot("over", render(&day_badge(plan))?)
                         .cell(
                             "attributes",
                             bilibi_ui::Cell::text(if job.attributes.is_empty() {
@@ -286,7 +315,8 @@ impl SchedulePage {
                 row.dom_id = Some(format!("sequencing-job-{}", job.id));
                 rows.push(row);
             }
-            let mut table = FlexTable::new("sequencing-jobs", self.columns.flex_columns(), rows);
+            let table_id = format!("sequencing-jobs-{}", item_id(machine_ref));
+            let mut table = FlexTable::new(&table_id, self.columns.flex_columns(), rows);
             table.event = "jobs_grid";
             table.zoom = self.columns.zoom;
             table.suggestions = self.columns.flex_suggestions();
@@ -294,7 +324,7 @@ impl SchedulePage {
             table.caption = "Jobs";
             table.framed = false;
             table.actions = self.may_firm;
-            table.phone_columns = vec!["position", "order", "minutes", "firm"];
+            table.phone_columns = vec!["day", "order", "minutes", "over", "firm"];
             sections.push(MachineSection {
                 machine_ref: machine_ref.clone(),
                 table: render(&table)?.to_string(),
@@ -408,6 +438,8 @@ fn reason_label(reason: &str) -> &str {
         "too_large" => "Larger than a day",
         "capacity" => "No capacity",
         "job_limit" => "Job limit",
+        "precedence" => "Precedence",
+        "firmed_elsewhere" => "Firmed elsewhere",
         _ => "Reason",
     }
 }
@@ -417,6 +449,14 @@ fn firm_badge(job: &JobRow) -> Badge<'_> {
         Badge::status(BadgeKind::Success, "Reserved")
     } else {
         Badge::status(BadgeKind::Plain, "Open")
+    }
+}
+
+fn day_badge(plan: Option<&crate::DayRow>) -> Badge<'_> {
+    match plan {
+        Some(day) if day.over_capacity => Badge::status(BadgeKind::Warning, "Over capacity"),
+        Some(_) => Badge::status(BadgeKind::Plain, "Within capacity"),
+        None => Badge::status(BadgeKind::Plain, "No day"),
     }
 }
 

@@ -12,7 +12,7 @@ own tables.
 | --- | --- |
 | Machines and their default daily capacity | `planning_sequencing_machines` |
 | A day's capacity override | `planning_sequencing_machine_calendar` (0 closes the day) |
-| Jobs, their minutes and work centre | `planning_mrp_planned_orders` (status `planned`) joined to `planning_projections_routing` |
+| Jobs, their minutes and work centre | `planning_mrp_planned_orders` (status `planned`, `order_kind='batch'`) joined to `planning_projections_routing` |
 | Sequence attributes (colour, material…) | `planning_sequencing_order_attributes` |
 | Changeover minutes between attribute values | `planning_sequencing_changeovers` |
 | Firmed jobs | earlier schedules' jobs with `firm_state='firmed'` |
@@ -25,13 +25,20 @@ no minutes is `no_minutes`. None is ever given a silent zero.
 
 ## How the engine sequences
 
-1. **Reserve the firmed jobs.** A firmed job keeps its machine and day from the
-   schedule that reserved it, and runs first on that machine and day.
-2. **Place day by day.** Machines are visited in reference order and days from
-   the first day. Each day takes the jobs, in need-date then order-number
-   order, that still fit its remaining capacity; the rest overflow to the next
-   day. A job larger than every day is reported `too_large`, and one that the
-   horizon cannot hold is reported `capacity`, with its minutes.
+1. **Reserve the firmed jobs.** A firmed job whose machine and day are inside the
+   new horizon keeps them and runs first on that machine and day. One whose day
+   is outside the horizon (or whose machine is gone) is reported unscheduled as
+   `firmed_elsewhere` with its machine and day; it is never sequenced again and
+   its reservation is not released.
+2. **Place day by day.** Days run in order and, within a day, each work centre's
+   ready jobs are placed. A work centre may be covered by several machines: each
+   job goes to the least-loaded matching machine that has room, ties going to the
+   lower machine reference. Jobs are taken in need-date then order-number order;
+   the rest overflow to the next day. Operations of one order stay in order: a
+   later operation is never placed on an earlier day than an earlier one, and
+   when an earlier operation cannot be placed the later one is reported with
+   `precedence`. A job larger than every day is reported `too_large`, and one
+   that the horizon cannot hold is reported `capacity`, with its minutes.
 3. **Order the day.** Within a machine and day, jobs are ordered to minimise
    changeover from the matrix. Up to eight jobs on a day are ordered exactly:
    every order is tried, keeping the one that places the most jobs, has the
@@ -40,7 +47,9 @@ no minutes is `no_minutes`. None is ever given a silent zero.
 4. **Never exceed capacity.** Job minutes plus the changeover of the chosen
    order are charged against the day; the exact search only keeps orders that
    fit. Only firmed jobs can push a day over its capacity (a calendar may have
-   shrunk since they were firmed), and the day is flagged when they do.
+   shrunk since they were firmed), and the day is flagged when they do; the
+   schedule stores each day's capacity, used minutes and flag so the page can
+   show them.
 
 The engine is pure (`sequence(&Snapshot) -> Sequence`), so the same inputs
 always give the same schedule and a run can be repeated exactly. The schedule
@@ -106,5 +115,7 @@ Platform, through the real contracts and pages) and isolated (the pure engine
 over a hand-built snapshot). It covers capacity respected with changeover
 counted, the cheapest changeover order on a small known case, overflow reported
 rather than dropped, a job with no routing reported, firming kept by the next
-schedule, unfirming, a view-only planner refused at firm, and another company's
-schedule refused at read and firm.
+schedule inside the horizon, a firm reported firmed elsewhere outside it,
+operation precedence, two machines sharing a work centre, unfirming, a
+view-only planner refused at firm, and another company's schedule refused at
+read and firm.

@@ -51,6 +51,7 @@ const DAY_TWO: &str = "2026-11-07";
 const HORIZON: i64 = 2;
 const COAT: &str = "WC-COAT";
 const MACHINE: &str = "MC-01";
+const MACHINE_TWO: &str = "MC-02";
 const CAPACITY: &str = "300";
 const RED: &str = "FG-RED";
 const BLUE_A: &str = "FG-BLUE-A";
@@ -249,7 +250,7 @@ async fn set_policies(db: &mut Db, plans: &Plans, planner: &Scope, items: &[&str
             plans,
             planner,
             "planning.mrp.policy.set",
-            json!({"company_id": COMPANY, "item_ref": item, "source": "buy",
+            json!({"company_id": COMPANY, "item_ref": item, "source": "make",
                 "lead_time_days": 0, "lot_size": "0", "minimum_order_quantity": "0",
                 "safety_stock": "0"}),
         )
@@ -532,6 +533,49 @@ pub async fn run(url: &str) -> Result<()> {
             && reserved["sequence_day"].as_str() == Some(AS_OF),
         "a firmed job keeps its machine and day in the next schedule",
     )?;
+
+    // A firmed job outside the new horizon is reported, never sequenced again.
+    let third = write(
+        db,
+        &plans,
+        &planner,
+        "planning.sequencing.schedule.create",
+        json!({"company_id": COMPANY, "mrp_run_id": run_id, "as_of": DAY_TWO,
+            "horizon_days": 1}),
+    )
+    .await?;
+    let third_id = third["schedule_id"].as_i64().ok_or(Error::Invalid)?;
+    let third_detail = read(
+        db,
+        &registry,
+        &planner,
+        "planning.sequencing.schedule.get",
+        json!({"company_id": COMPANY, "schedule_id": third_id}),
+    )
+    .await?;
+    let third_jobs = third_detail["jobs"].as_array().ok_or(Error::Invalid)?;
+    let third_unscheduled = third_detail["unscheduled"]
+        .as_array()
+        .ok_or(Error::Invalid)?;
+    let red_number = order(&orders, RED)["order_number"].as_str().unwrap_or("");
+    let firmed_elsewhere = third_unscheduled.iter().find(|job| {
+        job["order_number"].as_str() == Some(red_number)
+            && job["reason"].as_str() == Some("firmed_elsewhere")
+    });
+    check(
+        firmed_elsewhere.is_some_and(|job| {
+            let detail = job["detail"].as_str().unwrap_or("");
+            detail.contains(MACHINE) && detail.contains(AS_OF)
+        }),
+        "a firmed job outside the horizon is reported firmed elsewhere with its machine and day",
+    )?;
+    check(
+        !third_jobs
+            .iter()
+            .any(|job| job["order_number"].as_str() == Some(red_number)),
+        "a firmed job elsewhere is not an open job in the new schedule",
+    )?;
+
     write(
         db,
         &plans,
@@ -557,12 +601,14 @@ pub async fn run(url: &str) -> Result<()> {
         )
         .await?;
     let viewer = ensure_desk(db, &plans, &services, &auth, &operator, VIEWER).await?;
-    let blue_job = job(
-        &second_jobs,
-        order(&orders, BLUE_A)["order_number"]
-            .as_str()
-            .unwrap_or(""),
-    );
+    let blue_job = second_jobs
+        .iter()
+        .find(|job| {
+            job["status"].as_str() == Some("scheduled")
+                && job["firm_state"].as_str() == Some("unfirmed")
+        })
+        .cloned()
+        .ok_or(Error::Invalid)?;
     let refused = write(
         db,
         &plans,
@@ -629,6 +675,58 @@ pub async fn run(url: &str) -> Result<()> {
         "another company's job cannot be firmed",
     )?;
 
+    // Two machines cover one work centre: both receive work, neither is over.
+    write(
+        db,
+        &plans,
+        &planner,
+        "planning.sequencing.machine.set",
+        json!({"company_id": COMPANY, "machine_ref": MACHINE_TWO, "name": "Coating line two",
+            "work_centre_ref": COAT, "minutes_per_day": CAPACITY}),
+    )
+    .await?;
+    let shared = write(
+        db,
+        &plans,
+        &planner,
+        "planning.sequencing.schedule.create",
+        json!({"company_id": COMPANY, "mrp_run_id": run_id, "as_of": AS_OF,
+            "horizon_days": HORIZON}),
+    )
+    .await?;
+    let shared_id = shared["schedule_id"].as_i64().ok_or(Error::Invalid)?;
+    let shared_detail = read(
+        db,
+        &registry,
+        &planner,
+        "planning.sequencing.schedule.get",
+        json!({"company_id": COMPANY, "schedule_id": shared_id}),
+    )
+    .await?;
+    let shared_jobs = shared_detail["jobs"].as_array().ok_or(Error::Invalid)?;
+    check(
+        shared_jobs
+            .iter()
+            .any(|job| job["machine_ref"].as_str() == Some(MACHINE))
+            && shared_jobs
+                .iter()
+                .any(|job| job["machine_ref"].as_str() == Some(MACHINE_TWO)),
+        "two machines covering one work centre both receive work",
+    )?;
+    let mut used: BTreeMap<(String, String), Decimal> = BTreeMap::new();
+    for job in shared_jobs {
+        *used
+            .entry((
+                job["machine_ref"].as_str().unwrap_or("").to_owned(),
+                job["sequence_day"].as_str().unwrap_or("").to_owned(),
+            ))
+            .or_default() += minutes(job, "minutes") + minutes(job, "changeover_minutes");
+    }
+    check(
+        used.values().all(|used| *used <= decimal(CAPACITY)),
+        "neither machine is scheduled past its capacity",
+    )?;
+
     // The pages, rendered exactly as the web host calls them. The fixture's
     // own unit lets its connection go first: one unit of work at a time.
     db.release();
@@ -679,6 +777,7 @@ fn isolated() -> Result<()> {
         } else {
             String::new()
         },
+        work_centre_ref: String::new(),
         minutes: decimal(minutes),
         need_date: date(AS_OF),
         attributes: Attributes::from([("colour".to_owned(), colour.to_owned())]),
@@ -759,6 +858,139 @@ fn isolated() -> Result<()> {
             .iter()
             .any(|job| job.item_ref == BIG && job.reason == "capacity"),
         "isolated: a one-day horizon reports the overflow instead of dropping it",
+    )?;
+
+    // One order's operations stay in order: op 10 cannot fit day one, so op 20
+    // must not run on day one either.
+    let chain_machines = BTreeMap::from([
+        (
+            "MC-A".to_owned(),
+            Machine {
+                id: 2,
+                machine_ref: "MC-A".to_owned(),
+                work_centre_ref: "WC-A".to_owned(),
+                minutes_per_day: decimal("100"),
+                calendar: BTreeMap::from([(date(DAY_TWO), decimal("200"))]),
+            },
+        ),
+        (
+            "MC-B".to_owned(),
+            Machine {
+                id: 3,
+                machine_ref: "MC-B".to_owned(),
+                work_centre_ref: "WC-B".to_owned(),
+                minutes_per_day: decimal("300"),
+                calendar: BTreeMap::new(),
+            },
+        ),
+    ]);
+    let chain_job = |operation: i32, machine: &str, work_centre: &str, minutes: &str| Job {
+        planned_order_id: 9,
+        operation_number: operation,
+        order_number: "P9".to_owned(),
+        item_ref: "FG-CHAIN".to_owned(),
+        machine_ref: machine.to_owned(),
+        work_centre_ref: work_centre.to_owned(),
+        minutes: decimal(minutes),
+        need_date: date(AS_OF),
+        attributes: Attributes::new(),
+        reason: "",
+    };
+    let chain_snapshot = Snapshot {
+        as_of: date(AS_OF),
+        horizon_days: 2,
+        machines: chain_machines,
+        jobs: vec![
+            chain_job(10, "MC-A", "WC-A", "120"),
+            chain_job(20, "MC-B", "WC-B", "50"),
+        ],
+        reserved: Vec::<Reservation>::new(),
+        changeovers: Changeovers::new(),
+    };
+    let chain = sequence(&chain_snapshot);
+    let day_of = |operation: i32| {
+        chain
+            .days
+            .iter()
+            .flat_map(|day| day.placements.iter())
+            .find(|placement| placement.operation_number == operation)
+            .map(|placement| placement.day)
+    };
+    check(
+        day_of(10) == Some(date(DAY_TWO)),
+        "isolated: operation 10 overflows to the second day",
+    )?;
+    check(
+        day_of(20).is_some_and(|day| Some(day) >= day_of(10)),
+        "isolated: operation 20 is never placed before operation 10",
+    )?;
+    check(
+        day_of(20) != Some(date(AS_OF)),
+        "isolated: operation 20 is not run on the first day while operation 10 waits",
+    )?;
+
+    // Two machines cover one work centre: both are used, neither is over.
+    let shared_machines = BTreeMap::from([
+        (
+            "MC-01".to_owned(),
+            Machine {
+                id: 4,
+                machine_ref: "MC-01".to_owned(),
+                work_centre_ref: COAT.to_owned(),
+                minutes_per_day: decimal("100"),
+                calendar: BTreeMap::new(),
+            },
+        ),
+        (
+            "MC-02".to_owned(),
+            Machine {
+                id: 5,
+                machine_ref: "MC-02".to_owned(),
+                work_centre_ref: COAT.to_owned(),
+                minutes_per_day: decimal("100"),
+                calendar: BTreeMap::new(),
+            },
+        ),
+    ]);
+    let shared_snapshot = Snapshot {
+        as_of: date(AS_OF),
+        horizon_days: 2,
+        machines: shared_machines,
+        jobs: (1..=3)
+            .map(|index| Job {
+                planned_order_id: index,
+                operation_number: 1,
+                order_number: format!("P{index}"),
+                item_ref: "FG-SHARED".to_owned(),
+                machine_ref: String::new(),
+                work_centre_ref: COAT.to_owned(),
+                minutes: decimal("60"),
+                need_date: date(AS_OF),
+                attributes: Attributes::new(),
+                reason: "",
+            })
+            .collect(),
+        reserved: Vec::<Reservation>::new(),
+        changeovers: Changeovers::new(),
+    };
+    let shared = sequence(&shared_snapshot);
+    let mut per_machine: BTreeMap<String, usize> = BTreeMap::new();
+    for placement in shared.placements() {
+        *per_machine
+            .entry(placement.machine_ref.clone())
+            .or_default() += 1;
+    }
+    check(
+        per_machine.get("MC-01").copied().unwrap_or(0) > 0
+            && per_machine.get("MC-02").copied().unwrap_or(0) > 0,
+        "isolated: two machines covering one work centre both receive work",
+    )?;
+    check(
+        shared
+            .days
+            .iter()
+            .all(|day| day.over_capacity || day.minutes + day.changeover_minutes <= day.capacity),
+        "isolated: sharing a work centre never exceeds a machine's capacity",
     )?;
     Ok(())
 }
