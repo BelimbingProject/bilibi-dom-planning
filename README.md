@@ -1,0 +1,91 @@
+# Planning
+
+Planning is the Bilibi Domain where a manufacturer works out *what to make,
+buy or move next*. It looks across the business: what customers ordered, what
+suppliers are bringing, what the factory can build and what is already in
+stock. It does that without importing any other Domain. Commerce, Supply Chain
+and Factory publish events about what happened; Planning subscribes to them and
+keeps its own copy of the facts it needs.
+
+This repository is the Planning Domain, `bilibi-dom-planning`. It mounts into a
+Bilibi Platform checkout at `apps/domains/planning`.
+
+## What this slice does (PLN-MRP-1)
+
+This first slice is the container and the read model:
+
+- **The Domain skeleton:** `bilibi.container.toml`, one module
+  (`planning/projections`), its migration, CI scripts and workflows, and a
+  walkthrough fixture.
+- **Event projections:** the module subscribes, through the Platform event
+  seam only, to the published events of Commerce (sales orders and their
+  deliveries and returns), Supply Chain (purchase orders, goods receipts,
+  transfers) and Factory (valued stock movements). It keeps per-company copies
+  of demand, supply, on-hand stock, BOM/formula lines and routing operations.
+- **Replay-safe by construction:** every delivery lands once in an inbox keyed
+  by the Platform's event id, and the projections are a fold over that inbox.
+  Re-delivering an event changes nothing, and the whole projection can be
+  rebuilt from scratch with the `planning.projections.rebuild` operation.
+- **One read contract:** `planning.projections.item.list` and
+  `planning.projections.item.get` return, per item and company, demand, supply,
+  on hand and BOM components. The page and agents call the same read.
+- **One page:** `/planning/projections` lists items with their projected
+  demand, supply and stock; `/planning/projections/{item}` shows one item's
+  lines, BOM and routing. Both work with a mouse and with touch, and both have
+  a clear empty state.
+
+It does **not** calculate MRP or create planned orders. That is the next slice.
+
+## What comes next
+
+- **PLN-MRP-2, the MRP engine:** explode demand through multi-level BOMs, net
+  on-hand stock and open supply, and produce planned batch, purchase and
+  transfer orders with firming actions (the AX `MasterPlan` and `ForPlan`
+  work).
+- **PLN-SEQ-1, machine sequencing:** finite capacity reservation and
+  attribute-based sequencing of operations across work centres (the AX
+  `SeqPlan3` and `SeqPlan14` work), reading the routing projection this slice
+  already keeps.
+
+Both read the projections built here; neither needs to reach into another
+Domain.
+
+## Running it
+
+The repository is not buildable alone: it mounts into a Bilibi checkout.
+
+```sh
+# in a Bilibi Platform checkout
+git clone <this repository> apps/domains/planning
+python3 scripts/discover-modules.py
+./bilibi start
+```
+
+CI runs the Platform's own gates with this Domain mounted:
+
+```sh
+DATABASE_URL=postgres://… ./scripts/domain-ci.sh
+```
+
+The walkthrough proves the projections end to end on a disposable database.
+With Commerce, Supply Chain and Factory mounted it raises a real sales order, a
+real purchase order and a real warehouse transfer; with only Planning mounted
+it records representative events instead.
+
+```sh
+DATABASE_URL=postgres://… BILIBI_ENV=development cargo run -p bilibi-planning-walkthrough
+```
+
+## Layout
+
+```
+bilibi.container.toml        Domain declaration (id planning, layer domain)
+projections/                 the first module, bilibi-planning-projections
+  migrations/                planning-projections-001-projections
+  src/                       the fold, the subscriber, reads, operations, pages
+  templates/                 the two read-only pages
+  fixtures/walkthrough/      the end-to-end proof
+```
+
+See `projections/README.md` for the events read, the payload fields used, and
+the follow-ups where a publisher does not carry what Planning needs yet.
