@@ -10,7 +10,7 @@ tables. The whole contract between them is the event payloads listed below.
 
 ## The shape of the data
 
-Six derived tables and one inbox:
+Six projection tables, the state row and the inbox:
 
 | Table | Holds |
 | --- | --- |
@@ -36,7 +36,7 @@ tables are additive: later slices add tables and columns, never reset them.
 | `supply_chain/purchasing.order_approved`, `.order_amended`, `.order_status_changed` | `company_id`, `order_id`, `order_number`, `order_status`, `lines[].id`, `.quantity`, `.received_quantity`, `.unit`, `.superseded_by_amendment_id` |
 | `supply_chain/receiving.goods_received`, `.receipt_reversed` | `company_id`, `receipt_id`, `receipt_number`, `kind`, `line.id`, `.description`, `.unit`, `.received_quantity` |
 | `supply_chain/warehouse.shipment_shipped` | `company_id`, `shipment_id`, `shipment_number`, `line.id`, `.item_ref`, `.description`, `.unit`, `.quantity` |
-| `supply_chain/warehouse.receipt_received` | `company_id`, `receipt_id`, `receipt_number`, `line.id`, `.item_ref`, `.description`, `.unit`, `.quantity` |
+| `supply_chain/warehouse.receipt_received` | `company_id`, `receipt_id`, `receipt_number`, `destination_location_code`, `line.id`, `.item_ref`, `.description`, `.unit`, `.quantity` |
 | `factory/inventory.cost_posted`, `.cost_reversed` | `company_id`, `movement_id`, `item_id`, `sku`, `quantity`, `native_unit_code`, `movement_kind`, `lot_code`, `analytical_dimensions.location_code` |
 
 `commerce/sales.order_confirmed` carries the same per-line payload as
@@ -53,14 +53,15 @@ A delivery runs in its own transaction. The subscriber first inserts
 `(tenant_id, event_id)` into the inbox with `ON CONFLICT DO NOTHING`; when the
 row already exists it writes nothing and returns. The projection writes then
 use natural keys (`order line`, `source line`, `movement id`) with an
-`ON CONFLICT` update fenced by the source revision, so an older replayed event
-cannot overwrite a newer one.
+`ON CONFLICT` update fenced by the source revision or the event id, so an older
+replayed event cannot overwrite a newer one. The stock ledger is keyed by the
+publisher's movement id and inserts once.
 
 The rebuild operation clears the derived tables and folds the inbox again in
 recording order, in one transaction. Because the fold is the same function the
 subscriber uses, a rebuild reproduces the projection exactly. The walkthrough
-proves both facts: it re-delivers an event and compares every count, then
-rebuilds and compares again.
+proves both facts: it re-delivers an event and compares the inbox, demand,
+stock and fulfilment totals, then rebuilds and compares them again.
 
 ## The read contract
 
