@@ -128,6 +128,7 @@ impl RunPage {
                     &params::string_values_checked(value, params::FIELD_LIMIT)
                         .map_err(Error::refused)?,
                 );
+                self.rows_changed = false;
             }
             "clear-flash" => self.flash = None,
             "request_firm" | "request_cancel" => {

@@ -156,18 +156,25 @@ fn add_days(date: Date, days: i32) -> Date {
 }
 
 fn lot(policy: &Policy, net: Decimal) -> Decimal {
+    if net <= Decimal::ZERO {
+        return Decimal::ZERO;
+    }
     let mut quantity = net;
     if policy.lot_size > Decimal::ZERO {
         quantity = (net / policy.lot_size).ceil() * policy.lot_size;
     }
-    quantity.max(policy.minimum_order_quantity)
+    quantity.max(policy.minimum_order_quantity).round_dp(6)
 }
 
-fn levels(bom: &BTreeMap<&str, Vec<&BomLine>>, items: &BTreeSet<&str>) -> BTreeMap<String, i32> {
+fn levels(
+    bom: &BTreeMap<&str, Vec<&BomLine>>,
+    items: &BTreeSet<&str>,
+) -> (BTreeMap<String, i32>, BTreeSet<String>) {
     let mut level: BTreeMap<String, i32> =
         items.iter().map(|item| ((*item).to_owned(), 0)).collect();
     // Longest path from a root: at most one relaxation per edge in an acyclic
     // graph, so anything still moving after `items` rounds is in a cycle.
+    let mut still_moving = false;
     for _ in 0..items.len() {
         let mut moved = false;
         for (parent, lines) in bom {
@@ -180,11 +187,24 @@ fn levels(bom: &BTreeMap<&str, Vec<&BomLine>>, items: &BTreeSet<&str>) -> BTreeM
                 }
             }
         }
+        still_moving = moved;
         if !moved {
             break;
         }
     }
-    level
+    let mut cyclic = BTreeSet::new();
+    if still_moving {
+        for (parent, lines) in bom {
+            let parent_level = level.get(*parent).copied().unwrap_or(0);
+            for line in lines {
+                let child_level = level.get(&line.component_item_ref).copied().unwrap_or(0);
+                if child_level <= parent_level {
+                    cyclic.insert(line.component_item_ref.clone());
+                }
+            }
+        }
+    }
+    (level, cyclic)
 }
 
 /// Explodes the snapshot into planned orders, lines and messages.
@@ -202,19 +222,18 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
     for requirement in &snapshot.demand {
         items.insert(requirement.item_ref.as_str());
     }
-    let mut level = levels(&bom, &items);
+    let (mut level, cyclic) = levels(&bom, &items);
 
-    // A cycle leaves its items drifting upward. Cap them at the deepest real
-    // level so the run still ends, and report them once.
-    let drifting: Vec<String> = level
-        .iter()
-        .filter(|(_, value)| **value > MAX_LEVEL)
-        .map(|(item, _)| item.clone())
-        .collect();
-    for item in &drifting {
+    // Items deeper than the limit are cut at the deepest level the run plans.
+    // Cyclic items are cut too, so nothing can land after they were planned.
+    for value in level.values_mut() {
+        if *value > MAX_LEVEL {
+            *value = MAX_LEVEL;
+        }
+    }
+    for item in &cyclic {
         level.insert(item.clone(), MAX_LEVEL);
     }
-    let cyclic: BTreeSet<String> = drifting.into_iter().collect();
     for item in &cyclic {
         plan.messages.push(Message {
             item_ref: item.clone(),
@@ -283,6 +302,17 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
             let net = (requirement.quantity + policy.safety_stock - stock - open_supply)
                 .max(Decimal::ZERO);
             let planned = lot(&policy, net);
+            if net > Decimal::ZERO && planned == Decimal::ZERO {
+                plan.messages.push(Message {
+                    item_ref: (*item).to_owned(),
+                    level: at,
+                    kind: "quantity_precision",
+                    text: format!(
+                        "The net requirement for {item} is {} but it rounds to zero at six decimal places, so no order was planned.",
+                        net.normalize()
+                    ),
+                });
+            }
             let start_date = add_days(requirement.need_date, -policy.lead_time_days);
             let mut order = None;
             if planned > Decimal::ZERO {
@@ -296,7 +326,7 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
                     from_company_id: policy.from_company_id,
                 });
             }
-            if source == OrderSource::Make && planned > Decimal::ZERO {
+            if source == OrderSource::Make && planned > Decimal::ZERO && !cyclic.contains(*item) {
                 match bom.get(item) {
                     None => plan.messages.push(Message {
                         item_ref: (*item).to_owned(),

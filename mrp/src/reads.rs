@@ -78,17 +78,23 @@ pub async fn runs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<RunSummary>, i64)> {
+    let total: i64 = client
+        .query_one(
+            "SELECT count(*) FROM planning_mrp_runs WHERE tenant_id=$1 AND company_id=$2",
+            &[&tenant, &company],
+        )
+        .await?
+        .get(0);
     let rows = client
         .query(
             "SELECT id, run_number, as_of::text, horizon_days, item_filter, items::bigint, \
                     planned_orders::bigint, messages::bigint, \
-                    to_char(created_at, 'YYYY-MM-DD HH24:MI'), input, count(*) OVER () \
+                    to_char(created_at, 'YYYY-MM-DD HH24:MI'), input \
              FROM planning_mrp_runs WHERE tenant_id=$1 AND company_id=$2 \
              ORDER BY id DESC LIMIT $3 OFFSET $4",
             &[&tenant, &company, &limit, &offset],
         )
         .await?;
-    let total = rows.first().map(|row| row.get(10)).unwrap_or(0);
     Ok((rows.into_iter().map(summary).collect(), total))
 }
 
@@ -134,18 +140,25 @@ pub async fn orders(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<OrderRow>, i64)> {
+    let total: i64 = client
+        .query_one(
+            "SELECT count(*) FROM planning_mrp_planned_orders \
+             WHERE tenant_id=$1 AND company_id=$2 AND run_id=$3",
+            &[&tenant, &company, &run_id],
+        )
+        .await?
+        .get(0);
     let rows = client
         .query(
             "SELECT id, order_number, item_ref, order_kind, quantity, need_date::text, \
                     start_date::text, lead_time_days, from_company_id, status, firmed_via, \
-                    released_ref, version, count(*) OVER () \
+                    released_ref, version \
              FROM planning_mrp_planned_orders \
              WHERE tenant_id=$1 AND company_id=$2 AND run_id=$3 \
              ORDER BY id LIMIT $4 OFFSET $5",
             &[&tenant, &company, &run_id, &limit, &offset],
         )
         .await?;
-    let total = rows.first().map(|row| row.get(13)).unwrap_or(0);
     Ok((
         rows.into_iter()
             .map(|row| OrderRow {

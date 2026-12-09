@@ -350,6 +350,21 @@ fn port_for(kind: &str) -> &'static str {
     }
 }
 
+/// The reference an owning Domain's answer gives, when it is usable.
+fn released_ref(answer: &Value) -> Option<String> {
+    for key in ["reference", "order_number"] {
+        if let Some(value) = answer.get(key).and_then(Value::as_str) {
+            if !value.is_empty() && value.chars().count() <= 120 {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    answer
+        .get("id")
+        .and_then(Value::as_i64)
+        .map(|id| id.to_string())
+}
+
 pub async fn firm(
     tx: &mut MutationTransaction<'_>,
     scope: &Scope,
@@ -376,16 +391,7 @@ pub async fn firm(
     });
     let (via, released_ref) = if ports.available(port) {
         match ports.call::<_, Value>(&*tx, scope, port, &request).await {
-            Ok(answer) => {
-                let reference = answer
-                    .get("reference")
-                    .or_else(|| answer.get("order_number"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| answer.get("id").map(|value| value.to_string()))
-                    .filter(|value| !value.is_empty());
-                ("port", Some(reference))
-            }
+            Ok(answer) => ("port", released_ref(&answer)),
             Err(PortError::Refused(error)) => return Err(error),
             Err(PortError::Unavailable(_)) => return Err(Error::Internal),
             Err(PortError::Shape { .. }) => return Err(Error::Internal),

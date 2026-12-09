@@ -35,8 +35,9 @@ does not explode it; it never treats the missing BOM as zero components.
    offset by the level above it.
 3. **Netting.** `net = gross + safety stock − on hand − open supply`, never
    below zero. On hand may be negative; a backorder increases the requirement.
-4. **Lot sizing.** Round the net up to the item's lot size (0 is lot for lot),
-   then raise it to the minimum order quantity.
+4. **Lot sizing.** When the net is above zero, round it up to the item's lot
+   size (0 is lot for lot), then raise it to the minimum order quantity. A zero
+   net plans nothing, so a fully covered item gets no order.
 5. **Order.** The kind is the policy source: `make` is a batch, `buy` a
    purchase, `transfer` a transfer. `auto` is make when the item has BOM lines
    and buy otherwise. Start is need date minus the item's lead time.
