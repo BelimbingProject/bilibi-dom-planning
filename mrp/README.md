@@ -20,8 +20,8 @@ Only Planning's tables, in one company:
 
 The BOM is taken through the engine's `Snapshot`: the module owns the input
 shape, and `inputs::load` fills it from the projection tables. Factory publishes
-no formula event yet, so the BOM table can be empty. When a make item has
-demand and no BOM lines, the engine records a `no_bom` message saying so and
+no formula event yet, so the BOM table can be empty. When a make item plans a
+batch and has no BOM lines, the engine records a `no_bom` message saying so and
 does not explode it; it never treats the missing BOM as zero components.
 
 ## How the engine plans
