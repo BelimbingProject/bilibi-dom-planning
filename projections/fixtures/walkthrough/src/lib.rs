@@ -812,21 +812,6 @@ pub async fn run(url: &str) -> Result<()> {
         "an event for a missing company is acknowledged and reported, not retried",
     )?;
 
-    let (events_before, demand_before, stock_before, fulfilment_before, supply_before) =
-        counts(&checking).await?;
-    check(
-        events_before >= 3,
-        "every delivered event landed once in the inbox",
-    )?;
-    check(
-        stock_before == if has_warehouse { "11" } else { "7" },
-        "the stock ledger sums the valued movement and the received transfer",
-    )?;
-    check(
-        fulfilment_before == "7",
-        "both delivery lines were kept (3 + 4), not collapsed into one",
-    )?;
-
     // The read contract agents use, through the real registry.
     let mut read_db = pool.open();
     let list = registry
@@ -947,7 +932,23 @@ pub async fn run(url: &str) -> Result<()> {
         "BOM is empty until Factory publishes a formula event",
     )?;
 
-    // Re-deliver one event: the inbox key makes it a no-op.
+    // Re-deliver one event: the inbox key makes it a no-op. The baseline is
+    // taken here, after every event has been delivered, so it covers exactly
+    // the projection the re-delivery and the rebuild must reproduce.
+    let (events_before, demand_before, stock_before, fulfilment_before, supply_before) =
+        counts(&checking).await?;
+    check(
+        events_before >= 3,
+        "every delivered event landed once in the inbox",
+    )?;
+    check(
+        stock_before == if has_warehouse { "11" } else { "7" },
+        "the stock ledger sums the valued movement and the received transfer",
+    )?;
+    check(
+        fulfilment_before == "7",
+        "both delivery lines were kept (3 + 4), not collapsed into one",
+    )?;
     checking
         .execute(
             "UPDATE base_events_deliveries SET delivered_at=NULL \
