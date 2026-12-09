@@ -1,7 +1,7 @@
 //! The runs page: record a run, read past runs, and curate item policy.
 use super::{
-    columns, decimal, flash_map, form_values, integer, item_id, pager, payload, render, state_of,
-    text, Pages, RUNS_DESCRIPTION, RUNS_SPEC,
+    columns, decimal, flash_map, form_values, integer, item_id, pager, payload, permits, render,
+    state_of, text, Pages, RUNS_DESCRIPTION, RUNS_SPEC,
 };
 use crate::{
     authorize, operations, quantity,
@@ -92,6 +92,7 @@ pub(super) struct RunsPage {
     rows_changed: bool,
     policies_changed: bool,
     shown: usize,
+    may_run: bool,
     flash: Option<(StatusKind, String)>,
     notice: String,
     run: RunDraft,
@@ -137,6 +138,7 @@ impl RunsPage {
             rows_changed: true,
             policies_changed: true,
             shown: 0,
+            may_run: false,
             flash: None,
             notice: String::new(),
             run: RunDraft::default(),
@@ -257,7 +259,11 @@ impl RunsPage {
                     }
                 }
             }
-            "open_policy" => self.policy = Some(PolicyDraft::default()),
+            "open_policy" => {
+                let client = db.get().await?;
+                authorize(&**client, scope, self.company, RUN).await?;
+                self.policy = Some(PolicyDraft::default())
+            }
             "edit_policy" => {
                 let item = get("key").unwrap_or_default();
                 let client = db.get().await?;
@@ -334,6 +340,8 @@ impl RunsPage {
                 }
             }
             "request_remove_policy" => {
+                let client = db.get().await?;
+                authorize(&**client, scope, self.company, RUN).await?;
                 self.remove = Some(get("key").unwrap_or_default().to_owned())
             }
             "cancel_policy" => self.remove = None,
@@ -414,6 +422,7 @@ impl RunsPage {
     pub(super) async fn body(&mut self, db: &mut Db, scope: &Scope) -> Result<String> {
         let client = db.get().await?;
         authorize(&**client, scope, self.company, VIEW).await?;
+        self.may_run = permits(&**client, scope, self.company, RUN).await;
         let limit = i64::try_from(self.state.page_size).map_err(|_| Error::Invalid)?;
         let offset = i64::try_from(self.state.offset()).map_err(|_| Error::Invalid)?;
         let (mut runs, mut total) =
@@ -488,7 +497,7 @@ impl RunsPage {
         table.framed = false;
         if total == 0 {
             table.empty = Some(TableEmpty::Content(Html::text(
-                "No MRP run recorded for this company yet. Run one above.",
+                "No MRP run recorded for this company yet.",
             )));
         }
 
@@ -523,7 +532,7 @@ impl RunsPage {
         policies_table.zoom = self.policy_columns.zoom;
         policies_table.caption = "Item planning policy";
         policies_table.framed = false;
-        policies_table.actions = true;
+        policies_table.actions = self.may_run;
         if policies.is_empty() {
             policies_table.empty = Some(TableEmpty::Content(Html::text(
                 "No item policy yet: every item uses the run defaults.",
@@ -533,12 +542,16 @@ impl RunsPage {
         let header = render(&Header {
             title: Html::text("Material requirements planning"),
             subtitle: RUNS_DESCRIPTION,
-            actions: render(&Button {
-                id: "mrp-open-policy",
-                event: "open_policy",
-                body: Html::text("Add item policy"),
-                ..Button::default()
-            })?,
+            actions: if self.may_run {
+                render(&Button {
+                    id: "mrp-open-policy",
+                    event: "open_policy",
+                    body: Html::text("Add item policy"),
+                    ..Button::default()
+                })?
+            } else {
+                Html::EMPTY
+            },
             ..Header::default()
         })?;
         let view = RunsView {
@@ -546,6 +559,7 @@ impl RunsPage {
             header: header.to_string(),
             flash: flash_map(&self.flash)?,
             notice: self.notice.clone(),
+            may_run: self.may_run,
             run_fields: self.run_fields(),
             runs_table: render(&table)?.to_string(),
             runs_pagination: pager("mrp-runs-pagination", counts, "filters", "page")?,
@@ -556,6 +570,9 @@ impl RunsPage {
     }
 
     fn policy_actions(&self, policy: &PolicyRow) -> Result<Html> {
+        if !self.may_run {
+            return Ok(Html::EMPTY);
+        }
         let mut html = Html::EMPTY;
         html.push(&render(&IconButton {
             id: &format!("mrp-policy-{}-edit", item_id(&policy.item_ref)),
@@ -714,6 +731,7 @@ pub(super) struct RunsView {
     header: String,
     flash: String,
     notice: String,
+    may_run: bool,
     run_fields: Vec<Field>,
     runs_table: String,
     runs_pagination: String,
@@ -728,6 +746,7 @@ impl RunsView {
             header: String::new(),
             flash: String::new(),
             notice: String::new(),
+            may_run: false,
             run_fields: Vec::new(),
             runs_table: String::new(),
             runs_pagination: String::new(),

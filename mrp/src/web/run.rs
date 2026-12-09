@@ -1,7 +1,7 @@
 //! One run: its inputs, messages, planned orders with firm and cancel, and
 //! the item-by-item netting.
 use super::{
-    columns, flash_map, item_id, pager, payload, render, state_of, Pages, ORDERS_SPEC,
+    columns, flash_map, item_id, pager, payload, permits, render, state_of, Pages, ORDERS_SPEC,
     RUN_DESCRIPTION,
 };
 use crate::{
@@ -14,6 +14,7 @@ use bilibi_agent_api::page::Call;
 use bilibi_database::{Db, Error, Result};
 use bilibi_tenancy::Scope;
 use bilibi_ui::{
+    list_state::FILTERS_FORM,
     page::{LiveBody, LiveFuture, LiveInput, LiveRequest, LiveState},
     params, Badge, BadgeKind, BuiltinColumn, Button, ConfirmDialog, FlexRow, FlexTable, Header,
     Html, IconButton, IconKind, ListColumns, ListState, PageCounts, StatusKind, TableEmpty,
@@ -38,6 +39,8 @@ pub(super) struct RunPage {
     line_columns: ListColumns,
     rows_changed: bool,
     shown: usize,
+    may_firm: bool,
+    may_cancel: bool,
     flash: Option<(StatusKind, String)>,
     notice: String,
     confirm: Option<Confirm>,
@@ -85,6 +88,8 @@ impl RunPage {
             )?,
             rows_changed: true,
             shown: 0,
+            may_firm: false,
+            may_cancel: false,
             flash: None,
             notice: String::new(),
             confirm: None,
@@ -115,6 +120,10 @@ impl RunPage {
     ) -> Result<()> {
         let get = |key: &str| value.get(key).and_then(Value::as_str);
         match get("type").ok_or(Error::Invalid)? {
+            "filters" => self.state.apply_filters(
+                &params::form_values_checked(value, FILTERS_FORM, params::FIELD_LIMIT)
+                    .map_err(Error::refused)?,
+            ),
             "page" => self.state.put_page(get("page")),
             "grid" => {
                 let _ = self.columns.handle(
@@ -206,6 +215,8 @@ impl RunPage {
     pub(super) async fn body(&mut self, db: &mut Db, scope: &Scope) -> Result<String> {
         let client = db.get().await?;
         authorize(&**client, scope, self.company, VIEW).await?;
+        self.may_firm = permits(&**client, scope, self.company, FIRM).await;
+        self.may_cancel = permits(&**client, scope, self.company, CANCEL).await;
         let run = reads::run(&**client, self.tenant, self.company, self.run_id).await?;
         let messages = reads::messages(&**client, self.tenant, self.company, self.run_id).await?;
         let lines = reads::lines(&**client, self.tenant, self.company, self.run_id).await?;
@@ -274,7 +285,7 @@ impl RunPage {
         table.add_query = &self.columns.add_query;
         table.caption = "Planned orders";
         table.framed = false;
-        table.actions = true;
+        table.actions = self.may_firm || self.may_cancel;
         table.phone_columns = vec!["order", "item", "quantity", "status"];
         if order_total == 0 {
             table.empty = Some(TableEmpty::Content(Html::text(
@@ -348,22 +359,26 @@ impl RunPage {
             return Ok(Html::EMPTY);
         }
         let mut html = Html::EMPTY;
-        html.push(&render(&IconButton {
-            id: &format!("mrp-order-{}-firm", order.id),
-            kind: IconKind::Neutral,
-            event: "request_firm",
-            name: "key",
-            value: &order.id.to_string(),
-            ..IconButton::new("confirm", "Firm this order")
-        })?);
-        html.push(&render(&IconButton {
-            id: &format!("mrp-order-{}-cancel", order.id),
-            kind: IconKind::Danger,
-            event: "request_cancel",
-            name: "key",
-            value: &order.id.to_string(),
-            ..IconButton::new("close", "Cancel this order")
-        })?);
+        if self.may_firm {
+            html.push(&render(&IconButton {
+                id: &format!("mrp-order-{}-firm", order.id),
+                kind: IconKind::Neutral,
+                event: "request_firm",
+                name: "key",
+                value: &order.id.to_string(),
+                ..IconButton::new("confirm", "Firm this order")
+            })?);
+        }
+        if self.may_cancel {
+            html.push(&render(&IconButton {
+                id: &format!("mrp-order-{}-cancel", order.id),
+                kind: IconKind::Danger,
+                event: "request_cancel",
+                name: "key",
+                value: &order.id.to_string(),
+                ..IconButton::new("close", "Cancel this order")
+            })?);
+        }
         Ok(html)
     }
 

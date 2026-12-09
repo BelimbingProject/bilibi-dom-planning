@@ -32,7 +32,9 @@ does not explode it; it never treats the missing BOM as zero components.
 2. **Requirement.** Independent demand is dated at the end of the horizon
    (`as_of + horizon_days`), because sales-order lines carry no requested date.
    A component is dated at its parent's order start, so each BOM level is
-   offset by the level above it.
+   offset by the level above it. Every item with a policy row is planned even
+   with no demand: its requirement starts at zero, so safety stock and a
+   negative on-hand balance still create one.
 3. **Netting.** `net = gross + safety stock − on hand − open supply`, never
    below zero. On hand may be negative; a backorder increases the requirement.
 4. **Lot sizing.** When the net is above zero, round it up to the item's lot

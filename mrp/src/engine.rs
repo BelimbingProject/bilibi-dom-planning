@@ -303,6 +303,9 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
     for requirement in &snapshot.demand {
         items.insert(requirement.item_ref.as_str());
     }
+    for item in snapshot.policies.keys() {
+        items.insert(item.as_str());
+    }
     let (mut level, cyclic) = levels(&bom, &items);
 
     // Items deeper than the limit are cut at the deepest level the run plans.
@@ -340,6 +343,9 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
             continue;
         }
         add_requirement(&mut requirements, &line.item_ref, line.quantity, due);
+    }
+    for item in snapshot.policies.keys() {
+        add_requirement(&mut requirements, item, Decimal::ZERO, due);
     }
 
     let mut by_level: BTreeMap<i32, Vec<&str>> = BTreeMap::new();

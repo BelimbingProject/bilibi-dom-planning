@@ -12,7 +12,7 @@ mod runs;
 use askama::Template;
 use bilibi_agent_api::page::PageContracts;
 use bilibi_database::{Error, Result};
-use bilibi_tenancy::Scope;
+use bilibi_tenancy::{ProofClient, Scope};
 use bilibi_ui::{
     page::{LiveState, MountFuture, Page, PageBody, PageFuture, PageRequest},
     params, BuiltinColumn, Html, ListColumns, ListSpec, ListState, PageCounts, Pagination,
@@ -78,6 +78,19 @@ fn pager(id: &str, counts: PageCounts, filters_event: &str, page_event: &str) ->
         .render()
         .map_err(|_| Error::Internal)?
         .to_string())
+}
+
+/// Whether the person may use a capability here, for deciding what to draw.
+/// The action itself re-proves it on its own transaction.
+pub(super) async fn permits(
+    client: &dyn ProofClient,
+    scope: &Scope,
+    company: i64,
+    capability: &str,
+) -> bool {
+    crate::authorize(client, scope, company, capability)
+        .await
+        .is_ok()
 }
 
 fn form_values(value: &Value, prefix: &str) -> Result<HashMap<String, String>> {
