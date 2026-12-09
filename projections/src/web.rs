@@ -68,11 +68,7 @@ struct ListPage {
 }
 
 impl ListPage {
-    fn new(
-        scope: &Scope,
-        company: i64,
-        query: &HashMap<String, String>,
-    ) -> Result<Self, Error> {
+    fn new(scope: &Scope, company: i64, query: &HashMap<String, String>) -> Result<Self, Error> {
         Ok(Self {
             tenant: scope.tenant(),
             company,
