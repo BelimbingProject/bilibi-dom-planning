@@ -32,7 +32,7 @@ inventory::submit! {
         layer: Layer::Domains,
         dependencies: &[
             "base/agent_api", "base/authz", "base/database", "base/events",
-            "base/menu", "base/tenancy", "base/ui", "core/company",
+            "base/menu", "base/module_registry", "base/tenancy", "base/ui", "core/company",
         ],
         migrations: &[
             ("planning-projections-001-projections", include_str!("../migrations/001-projections.sql")),

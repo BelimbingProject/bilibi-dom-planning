@@ -69,7 +69,7 @@ CREATE TABLE planning_projections_fulfilment (
   event_id bigint NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_fulfilment_key
-    UNIQUE (tenant_id, company_id, source, source_id, part_index),
+    UNIQUE (tenant_id, company_id, source, source_id, part_index, order_line_number),
   CONSTRAINT planning_projections_fulfilment_ids
     CHECK (order_id > 0 AND order_line_number > 0 AND part_index > 0)
 );

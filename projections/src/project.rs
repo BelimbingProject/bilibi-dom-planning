@@ -271,10 +271,10 @@ async fn fulfilment(
                  (tenant_id, company_id, source, source_id, source_number, order_id, \
                   order_line_number, part_index, quantity, event_id) \
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) \
-                 ON CONFLICT (tenant_id, company_id, source, source_id, part_index) DO UPDATE SET \
+                 ON CONFLICT (tenant_id, company_id, source, source_id, part_index, order_line_number) DO UPDATE SET \
                    source_number = EXCLUDED.source_number, order_id = EXCLUDED.order_id, \
-                   order_line_number = EXCLUDED.order_line_number, \
                    quantity = EXCLUDED.quantity, event_id = EXCLUDED.event_id, updated_at = now() \
+                 WHERE planning_projections_fulfilment.event_id <= EXCLUDED.event_id \
                  RETURNING id",
                 &[
                     &tenant,
@@ -405,7 +405,8 @@ async fn goods_receipt(
              ON CONFLICT (tenant_id, company_id, source, source_id, line_ref) DO UPDATE SET \
                source_number = EXCLUDED.source_number, description = EXCLUDED.description, \
                unit = EXCLUDED.unit, quantity = EXCLUDED.quantity, status = EXCLUDED.status, \
-               event_id = EXCLUDED.event_id, updated_at = now() \
+               revision = EXCLUDED.revision, event_id = EXCLUDED.event_id, updated_at = now() \
+             WHERE planning_projections_supply.revision <= EXCLUDED.revision \
              RETURNING id",
             &[
                 &tenant,
@@ -473,7 +474,8 @@ async fn transfer(
                source_number = EXCLUDED.source_number, item_ref = EXCLUDED.item_ref, \
                description = EXCLUDED.description, unit = EXCLUDED.unit, \
                quantity = EXCLUDED.quantity, status = EXCLUDED.status, \
-               event_id = EXCLUDED.event_id, updated_at = now() \
+               revision = EXCLUDED.revision, event_id = EXCLUDED.event_id, updated_at = now() \
+             WHERE planning_projections_supply.revision <= EXCLUDED.revision \
              RETURNING id",
             &[
                 &tenant,

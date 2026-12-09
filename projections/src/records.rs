@@ -190,7 +190,7 @@ SELECT r.item_ref, coalesce(m.item_id,s.item_id), coalesce(m.description,''), co
 FROM refs r LEFT JOIN meta m ON m.item_ref=r.item_ref LEFT JOIN demand d ON d.item_ref=r.item_ref \
 LEFT JOIN supply su ON su.item_ref=r.item_ref LEFT JOIN stock s ON s.item_ref=r.item_ref \
 LEFT JOIN bom b ON b.item_ref=r.item_ref \
-WHERE ($3='' OR r.item_ref ILIKE '%' || $3 || '%') \
+WHERE (($6 AND r.item_ref = $3) OR (NOT $6 AND ($3='' OR r.item_ref ILIKE '%' || $3 || '%'))) \
 ORDER BY r.item_ref LIMIT $4 OFFSET $5";
 
 pub async fn items(
@@ -208,7 +208,10 @@ pub async fn items(
         return Err(Error::Invalid);
     }
     let rows = client
-        .query(ITEM_REFS, &[&tenant, &company, &search, &limit, &offset])
+        .query(
+            ITEM_REFS,
+            &[&tenant, &company, &search, &limit, &offset, &false],
+        )
         .await?;
     Ok(rows.into_iter().map(summary).collect())
 }
@@ -238,13 +241,13 @@ pub async fn item(
     let rows = client
         .query(
             ITEM_REFS,
-            &[&tenant, &company, &item_ref, &MAX_LIMIT, &0i64],
+            &[&tenant, &company, &item_ref, &MAX_LIMIT, &0i64, &true],
         )
         .await?;
     let summary = rows
         .into_iter()
         .map(summary)
-        .find(|item| item.item_ref == item_ref)
+        .next()
         .ok_or(Error::NotFound)?;
 
     let demand_rows = client
