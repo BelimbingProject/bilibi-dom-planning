@@ -137,10 +137,10 @@ impl ReadHandler for ItemRead {
                 .await
                 .map_err(Error::from)?;
             let detail = if let Some(tx) = client.transaction() {
-                records::item(tx, scope.tenant(), company, item_ref).await
+                records::item(tx, scope.tenant(), company, item_ref, DEFAULT_LIMIT, 0).await
             } else {
                 let sql = client.sql_client().await.map_err(Error::from)?;
-                records::item(sql, scope.tenant(), company, item_ref).await
+                records::item(sql, scope.tenant(), company, item_ref, DEFAULT_LIMIT, 0).await
             }
             .map_err(Error::from)?;
             Ok(detail.to_json().into())

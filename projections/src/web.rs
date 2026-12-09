@@ -2,15 +2,235 @@
 //! the item list and one item's projected demand, supply, stock and BOM.
 use crate::{authorize, records, ItemDetail, ItemSummary};
 use askama::Template;
-use bilibi_database::Error;
+use bilibi_database::{Db, Error};
 use bilibi_tenancy::Scope;
-use bilibi_ui::page::{Page, PageBody, PageFuture, PageRequest};
+use bilibi_ui::{
+    list_state::FILTERS_FORM,
+    page::{
+        LiveBody, LiveFuture, LiveInput, LiveRequest, LiveState, MountFuture, Page, PageBody,
+        PageFuture, PageRequest,
+    },
+    params, ListSpec, ListState, PageCounts, Pagination,
+};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
 pub(crate) struct Pages;
 
 const LIST_TITLE: &str = "Projections";
 const LIST_DESCRIPTION: &str =
     "Demand, supply and stock copied from Commerce, Supply Chain and Factory events.";
+const PAGE_SIZES: &[u64] = &[25, 50, 100, 300];
+
+static LIST_SPEC: LazyLock<Arc<ListSpec>> = LazyLock::new(|| {
+    ListSpec {
+        page_sizes: PAGE_SIZES.to_vec(),
+        default_page_size: 100,
+        omit_defaults: true,
+        omit_blank: vec!["search".into()],
+        ..ListSpec::default()
+    }
+    .shared()
+    .expect("planning list spec")
+});
+
+fn list_state(query: &HashMap<String, String>) -> Result<ListState, Error> {
+    ListState::parse(query, LIST_SPEC.clone()).map_err(|_| Error::Internal)
+}
+
+fn pagination(id: &str, counts: PageCounts) -> Result<String, Error> {
+    let mut pagination = Pagination::new(id, counts, PAGE_SIZES);
+    pagination.filters_event = "filters";
+    pagination.page_event = "page";
+    pagination.render().map_err(|_| Error::Internal)
+}
+
+fn pager_event(state: &mut ListState, value: &Value) -> Result<(), Error> {
+    let get = |key: &str| value.get(key).and_then(Value::as_str);
+    match get("type").ok_or(Error::Invalid)? {
+        "filters" => state.apply_filters(
+            &params::form_values_checked(value, FILTERS_FORM, params::FIELD_LIMIT)
+                .map_err(Error::refused)?,
+        ),
+        "page" => state.put_page(get("page")),
+        _ => return Err(Error::Invalid),
+    }
+    Ok(())
+}
+
+struct ListPage {
+    tenant: i64,
+    company: i64,
+    state: ListState,
+}
+
+impl ListPage {
+    fn new(
+        scope: &Scope,
+        company: i64,
+        query: &HashMap<String, String>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            tenant: scope.tenant(),
+            company,
+            state: list_state(query)?,
+        })
+    }
+
+    async fn load(
+        &self,
+        client: &(impl tokio_postgres::GenericClient + Sync),
+    ) -> Result<(Vec<ItemSummary>, i64), Error> {
+        let limit = i64::try_from(self.state.page_size).map_err(|_| Error::Invalid)?;
+        let offset = i64::try_from(self.state.offset()).map_err(|_| Error::Invalid)?;
+        records::items_page(
+            client,
+            self.tenant,
+            self.company,
+            &self.state.search,
+            limit,
+            offset,
+        )
+        .await
+    }
+
+    async fn body(&mut self, db: &mut Db, scope: &Scope) -> Result<String, Error> {
+        let client = db.get().await?;
+        authorize(&**client, scope, self.company).await?;
+        let (mut items, mut total) = self.load(&**client).await?;
+        let mut counts = PageCounts::new(
+            self.state.page,
+            self.state.page_size,
+            u64::try_from(total).unwrap_or(0),
+        );
+        if self.state.clamp_to_last_page(counts.total_pages, true) {
+            (items, total) = self.load(&**client).await?;
+            counts = PageCounts::new(
+                self.state.page,
+                self.state.page_size,
+                u64::try_from(total).unwrap_or(0),
+            );
+        }
+        let unassigned = records::unassigned_supply(&**client, self.tenant, self.company).await?;
+        let skipped_events = records::skipped_events(&**client, self.tenant).await?;
+        let view = ListView {
+            company: self.company.to_string(),
+            search_field: bilibi_ui::Field::named("search")
+                .label("Find an item")
+                .hint("Matches the item reference, such as a product code.")
+                .value(self.state.search.clone()),
+            no_company: false,
+            items: items.iter().map(ItemRow::of).collect(),
+            pagination: pagination("planning-items-pagination", counts)?,
+            unassigned: UnassignedRow::of(&unassigned),
+            skipped_events,
+        };
+        view.render().map_err(|_| Error::Internal)
+    }
+}
+
+struct ItemPage {
+    tenant: i64,
+    company: i64,
+    item_ref: String,
+    state: ListState,
+}
+
+impl ItemPage {
+    fn new(
+        scope: &Scope,
+        company: i64,
+        item_ref: String,
+        query: &HashMap<String, String>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            tenant: scope.tenant(),
+            company,
+            item_ref,
+            state: list_state(query)?,
+        })
+    }
+
+    async fn load(
+        &self,
+        client: &(impl tokio_postgres::GenericClient + Sync),
+    ) -> Result<ItemDetail, Error> {
+        let limit = i64::try_from(self.state.page_size).map_err(|_| Error::Invalid)?;
+        let offset = i64::try_from(self.state.offset()).map_err(|_| Error::Invalid)?;
+        records::item(
+            client,
+            self.tenant,
+            self.company,
+            &self.item_ref,
+            limit,
+            offset,
+        )
+        .await
+    }
+
+    async fn body(&mut self, db: &mut Db, scope: &Scope) -> Result<String, Error> {
+        let client = db.get().await?;
+        authorize(&**client, scope, self.company).await?;
+        let mut detail = self.load(&**client).await?;
+        let mut counts = PageCounts::new(
+            self.state.page,
+            self.state.page_size,
+            u64::try_from(detail.stock_total).unwrap_or(0),
+        );
+        if self.state.clamp_to_last_page(counts.total_pages, true) {
+            detail = self.load(&**client).await?;
+            counts = PageCounts::new(
+                self.state.page,
+                self.state.page_size,
+                u64::try_from(detail.stock_total).unwrap_or(0),
+            );
+        }
+        let view = ItemView::of(
+            &detail,
+            pagination("planning-item-stock-pagination", counts)?,
+        );
+        view.render().map_err(|_| Error::Internal)
+    }
+}
+
+impl LiveState<Scope, Error> for ListPage {
+    fn update<'a>(&'a mut self, request: LiveRequest<'a, Scope>) -> LiveFuture<'a, Error> {
+        Box::pin(async move {
+            match request.input {
+                LiveInput::Refresh => {}
+                LiveInput::Params(values) => self.state = list_state(values)?,
+                LiveInput::Event(value) => pager_event(&mut self.state, value)?,
+            }
+            let html = self.body(request.db, request.scope).await?;
+            Ok(LiveBody {
+                html,
+                query: self.state.to_params(),
+                ..LiveBody::default()
+            })
+        })
+    }
+}
+
+impl LiveState<Scope, Error> for ItemPage {
+    fn update<'a>(&'a mut self, request: LiveRequest<'a, Scope>) -> LiveFuture<'a, Error> {
+        Box::pin(async move {
+            match request.input {
+                LiveInput::Refresh => {}
+                LiveInput::Params(values) => self.state = list_state(values)?,
+                LiveInput::Event(value) => pager_event(&mut self.state, value)?,
+            }
+            let html = self.body(request.db, request.scope).await?;
+            Ok(LiveBody {
+                html,
+                query: self.state.to_params(),
+                ..LiveBody::default()
+            })
+        })
+    }
+}
 
 impl Page<Scope, Error> for Pages {
     fn title(&self, operation: &str) -> Option<&'static str> {
@@ -50,30 +270,14 @@ impl Page<Scope, Error> for Pages {
                     title: None,
                 });
             };
-            let search = request.query.get("search").cloned().unwrap_or_default();
-            let client = request.db.get().await?;
-            authorize(&**client, scope, company).await?;
             match request.operation {
                 "projections" => {
-                    let items =
-                        records::items(&**client, scope.tenant(), company, &search, 100, 0).await?;
-                    let unassigned =
-                        records::unassigned_supply(&**client, scope.tenant(), company).await?;
-                    let skipped_events = records::skipped_events(&**client, scope.tenant()).await?;
-                    let view = ListView {
-                        company: company.to_string(),
-                        search_field: bilibi_ui::Field::named("search")
-                            .label("Find an item")
-                            .hint("Matches the item reference, such as a product code.")
-                            .value(search.clone()),
-                        no_company: false,
-                        items: items.iter().map(ItemRow::of).collect(),
-                        unassigned: UnassignedRow::of(&unassigned),
-                        skipped_events,
-                    };
+                    let html = ListPage::new(scope, company, request.query)?
+                        .body(request.db, scope)
+                        .await?;
                     Ok(PageBody {
-                        html: view.render().map_err(|_| Error::Internal)?,
-                        live: false,
+                        html,
+                        live: true,
                         title: None,
                     })
                 }
@@ -82,19 +286,45 @@ impl Page<Scope, Error> for Pages {
                         .path
                         .get("item")
                         .filter(|value| !value.is_empty())
-                        .ok_or(Error::NotFound)?;
-                    let detail =
-                        records::item(&**client, scope.tenant(), company, item_ref).await?;
+                        .ok_or(Error::NotFound)?
+                        .clone();
+                    let mut page = ItemPage::new(scope, company, item_ref, request.query)?;
+                    let html = page.body(request.db, scope).await?;
                     Ok(PageBody {
-                        html: ItemView::of(&detail)
-                            .render()
-                            .map_err(|_| Error::Internal)?,
-                        live: false,
-                        title: Some(detail.summary.item_ref.clone()),
+                        html,
+                        live: true,
+                        title: Some(page.item_ref),
                     })
                 }
                 _ => Err(Error::NotFound),
             }
+        })
+    }
+
+    fn mount<'a>(&'a self, request: PageRequest<'a, Scope>) -> MountFuture<'a, Scope, Error> {
+        Box::pin(async move {
+            let scope = request.scope.ok_or(Error::Unauthorized)?;
+            let Some(company) = scope
+                .current_company()
+                .map(|id| id.get())
+                .filter(|id| *id > 0)
+            else {
+                return Ok(None);
+            };
+            let state: Box<dyn LiveState<Scope, Error>> = match request.operation {
+                "projections" => Box::new(ListPage::new(scope, company, request.query)?),
+                "item" => {
+                    let item_ref = request
+                        .path
+                        .get("item")
+                        .filter(|value| !value.is_empty())
+                        .ok_or(Error::NotFound)?
+                        .clone();
+                    Box::new(ItemPage::new(scope, company, item_ref, request.query)?)
+                }
+                _ => return Ok(None),
+            };
+            Ok(Some(state))
         })
     }
 }
@@ -106,6 +336,7 @@ struct ListView {
     search_field: bilibi_ui::Field,
     no_company: bool,
     items: Vec<ItemRow>,
+    pagination: String,
     unassigned: UnassignedRow,
     skipped_events: i64,
 }
@@ -117,6 +348,7 @@ impl ListView {
             search_field: bilibi_ui::Field::named("search").label("Find an item"),
             no_company: true,
             items: Vec::new(),
+            pagination: String::new(),
             unassigned: UnassignedRow::default(),
             skipped_events: 0,
         }
@@ -191,8 +423,10 @@ struct ItemView {
     demand_lines: Vec<DemandRow>,
     supply_lines: Vec<SupplyRow>,
     stock_lines: Vec<StockRow>,
+    stock_total: usize,
     bom_lines: Vec<BomRow>,
     routing_lines: Vec<RoutingRow>,
+    pagination: String,
 }
 
 impl ItemView {
@@ -208,12 +442,14 @@ impl ItemView {
             demand_lines: Vec::new(),
             supply_lines: Vec::new(),
             stock_lines: Vec::new(),
+            stock_total: 0,
             bom_lines: Vec::new(),
             routing_lines: Vec::new(),
+            pagination: String::new(),
         }
     }
 
-    fn of(detail: &ItemDetail) -> Self {
+    fn of(detail: &ItemDetail, pagination: String) -> Self {
         Self {
             no_company: false,
             item_ref: detail.summary.item_ref.clone(),
@@ -260,6 +496,7 @@ impl ItemView {
                     unit: line.unit.clone(),
                 })
                 .collect(),
+            stock_total: usize::try_from(detail.stock_total).unwrap_or(0),
             bom_lines: detail
                 .bom_lines
                 .iter()
@@ -281,6 +518,7 @@ impl ItemView {
                     run: line.run_minutes.normalize().to_string(),
                 })
                 .collect(),
+            pagination,
         }
     }
 }

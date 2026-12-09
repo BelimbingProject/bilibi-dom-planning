@@ -1,6 +1,6 @@
 //! Planning's read model queries. Every read is tenant- and company-scoped;
 //! the caller has already proved the company and the view capability.
-use crate::{DEFAULT_LIMIT, MAX_LIMIT};
+use crate::MAX_LIMIT;
 use bilibi_database::{Error, Result};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
@@ -79,6 +79,7 @@ pub struct ItemDetail {
     pub demand_lines: Vec<DemandLine>,
     pub supply_lines: Vec<SupplyLine>,
     pub stock_lines: Vec<StockLine>,
+    pub stock_total: i64,
     pub bom_lines: Vec<BomLine>,
     pub routing_lines: Vec<RoutingLine>,
 }
@@ -187,7 +188,7 @@ WITH refs AS ( \
   ) m ORDER BY item_ref, rank, updated_at DESC \
 ) \
 SELECT r.item_ref, coalesce(m.item_id,s.item_id), coalesce(m.description,''), coalesce(m.unit,''), \
-       coalesce(d.qty,0), coalesce(su.qty,0), coalesce(s.qty,0), coalesce(b.lines,0) \
+       coalesce(d.qty,0), coalesce(su.qty,0), coalesce(s.qty,0), coalesce(b.lines,0), count(*) OVER () \
 FROM refs r LEFT JOIN meta m ON m.item_ref=r.item_ref LEFT JOIN demand d ON d.item_ref=r.item_ref \
 LEFT JOIN supply su ON su.item_ref=r.item_ref LEFT JOIN stock s ON s.item_ref=r.item_ref \
 LEFT JOIN bom b ON b.item_ref=r.item_ref \
@@ -202,6 +203,19 @@ pub async fn items(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ItemSummary>> {
+    Ok(items_page(client, tenant, company, search, limit, offset)
+        .await?
+        .0)
+}
+
+pub async fn items_page(
+    client: &(impl GenericClient + Sync),
+    tenant: i64,
+    company: i64,
+    search: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<ItemSummary>, i64)> {
     let limit = limit.clamp(1, MAX_LIMIT);
     let offset = offset.max(0);
     let search = search.trim();
@@ -214,7 +228,8 @@ pub async fn items(
             &[&tenant, &company, &search, &limit, &offset, &false],
         )
         .await?;
-    Ok(rows.into_iter().map(summary).collect())
+    let total = rows.first().map(|row| row.get(8)).unwrap_or(0);
+    Ok((rows.into_iter().map(summary).collect(), total))
 }
 
 fn summary(row: tokio_postgres::Row) -> ItemSummary {
@@ -235,6 +250,8 @@ pub async fn item(
     tenant: i64,
     company: i64,
     item_ref: &str,
+    stock_limit: i64,
+    stock_offset: i64,
 ) -> Result<ItemDetail> {
     if item_ref.is_empty() || item_ref.chars().count() > 100 {
         return Err(Error::NotFound);
@@ -313,12 +330,23 @@ pub async fn item(
         })
         .collect();
 
+    let stock_limit = stock_limit.clamp(1, MAX_LIMIT);
+    let stock_offset = stock_offset.max(0);
+    let stock_total = client
+        .query_one(
+            "SELECT count(*) FROM planning_projections_stock \
+             WHERE tenant_id=$1 AND company_id=$2 AND item_ref=$3",
+            &[&tenant, &company, &item_ref],
+        )
+        .await?
+        .get(0);
     let stock_rows = client
         .query(
             "SELECT movement_ref, location_code, lot_code, movement_kind, quantity, unit \
              FROM planning_projections_stock \
-             WHERE tenant_id=$1 AND company_id=$2 AND item_ref=$3 ORDER BY id DESC LIMIT $4",
-            &[&tenant, &company, &item_ref, &DEFAULT_LIMIT],
+             WHERE tenant_id=$1 AND company_id=$2 AND item_ref=$3 \
+             ORDER BY id DESC LIMIT $4 OFFSET $5",
+            &[&tenant, &company, &item_ref, &stock_limit, &stock_offset],
         )
         .await?
         .into_iter()
@@ -376,6 +404,7 @@ pub async fn item(
         demand_lines: demand_rows,
         supply_lines: supply_rows,
         stock_lines: stock_rows,
+        stock_total,
         bom_lines: bom_rows,
         routing_lines: routing_rows,
     })
@@ -390,8 +419,8 @@ pub async fn unassigned_supply(
 ) -> Result<Value> {
     let row = client
         .query_one(
-            "SELECT coalesce(sum(quantity) FILTER (WHERE source='purchase_order'),0), \
-                    coalesce(sum(received_quantity) FILTER (WHERE source='purchase_order'),0), \
+            "SELECT coalesce(sum(quantity) FILTER (WHERE source='purchase_order' AND status <> 'superseded'),0), \
+                    coalesce(sum(received_quantity) FILTER (WHERE source='purchase_order' AND status <> 'superseded'),0), \
                     coalesce(sum(GREATEST(quantity - received_quantity, 0)) FILTER (WHERE source='purchase_order' AND status IN ('approved','sent','partially_received')),0), \
                     coalesce(sum(quantity) FILTER (WHERE source='goods_receipt' AND status='received'),0), \
                     count(*) \

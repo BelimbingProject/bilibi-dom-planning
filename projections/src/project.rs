@@ -337,7 +337,7 @@ async fn purchase_order(
             None | Some(Value::Null) => Decimal::ZERO,
             Some(value) => decimal(Some(value), "received_quantity")?,
         };
-        if received < Decimal::ZERO || received > quantity {
+        if received < Decimal::ZERO {
             return Err(Error::Invalid);
         }
         let unit = text(line.get("unit"), 32)?;

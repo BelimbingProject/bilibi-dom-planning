@@ -53,7 +53,7 @@ impl Projections {
     ) -> Result<ItemDetail> {
         let client = db.get().await?;
         authorize(&**client, scope, company).await?;
-        records::item(&**client, scope.tenant(), company, item_ref).await
+        records::item(&**client, scope.tenant(), company, item_ref, DEFAULT_LIMIT, 0).await
     }
 }
 

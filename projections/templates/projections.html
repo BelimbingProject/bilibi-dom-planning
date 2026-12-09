@@ -36,6 +36,7 @@
   </tbody>
 </table>
 {%- endif %}
+{%- if !pagination.is_empty() %}{{ pagination|safe }}{% endif %}
 {% endcall %}
 {%- if unassigned.lines > 0 %}
 {% call ui::card(id="planning-unassigned", title="Supply without item identity", class="mt-3") %}
