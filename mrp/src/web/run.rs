@@ -412,6 +412,7 @@ fn render_message(message: &MessageRow) -> Result<Html> {
         "bom_cycle" => "BOM cycle",
         "depth_limit" => "Depth limit",
         "item_limit" => "Item limit",
+        "quantity_precision" => "Quantity precision",
         _ => "Message",
     };
     let mut html = Html::EMPTY;
