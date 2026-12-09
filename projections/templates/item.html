@@ -1,0 +1,88 @@
+{#- One projected item. -#}
+{%- import "components.html" as ui -%}
+<div data-shared-ui>
+{% call ui::page(id="planning-item") %}
+{% call ui::header(subtitle="One item as Planning sees it: open demand, open supply, stock and BOM components.") %}Projected item{% endcall %}
+{%- if no_company %}
+{% call ui::card(id="planning-no-desk", title="No desk yet") %}
+<p>You are signed in, but you have no company desk. Ask someone who manages company access to give you a desk, then switch to it in the top bar.</p>
+{% endcall %}
+{%- else %}
+<p><a href="/planning/projections">Back to projections</a></p>
+{% call ui::card(id="planning-item-facts", title=item_ref) %}
+<p>{{ description }}{% if !unit.is_empty() %} · unit {{ unit }}{% endif %}</p>
+<p>Demand {{ demand }} · Supply {{ supply }} · On hand {{ on_hand }}</p>
+{% endcall %}
+{% call ui::card(id="planning-item-demand", title="Demand", class="mt-3", inner_class="p-0") %}
+{%- if demand_lines.is_empty() %}
+<p>No open sales-order demand projected for this item.</p>
+{%- else %}
+<table>
+  <thead><tr><th>Order</th><th>Line</th><th>Description</th><th>Ordered</th><th>Delivered</th><th>Returned</th><th>Open</th><th>Status</th></tr></thead>
+  <tbody>
+  {%- for line in demand_lines %}
+    <tr><td>{{ line.source }}</td><td>{{ line.line }}</td><td>{{ line.description }}</td><td>{{ line.quantity }}</td><td>{{ line.delivered }}</td><td>{{ line.returned }}</td><td>{{ line.open }}</td><td>{{ line.status }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endcall %}
+{% call ui::card(id="planning-item-supply", title="Supply", class="mt-3", inner_class="p-0") %}
+{%- if supply_lines.is_empty() %}
+<p>No open purchase, receipt or transfer supply projected for this item.</p>
+{%- else %}
+<table>
+  <thead><tr><th>Source</th><th>Number</th><th>Line</th><th>Quantity</th><th>Unit</th><th>Status</th></tr></thead>
+  <tbody>
+  {%- for line in supply_lines %}
+    <tr><td>{{ line.source }}</td><td>{{ line.number }}</td><td>{{ line.line }}</td><td>{{ line.quantity }}</td><td>{{ line.unit }}</td><td>{{ line.status }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endcall %}
+{% call ui::card(id="planning-item-stock", title="Stock movements", class="mt-3", inner_class="p-0") %}
+{%- if stock_lines.is_empty() %}
+<p>No valued stock movement projected for this item.</p>
+{%- else %}
+<table>
+  <thead><tr><th>Movement</th><th>Location</th><th>Lot</th><th>Kind</th><th>Quantity</th><th>Unit</th></tr></thead>
+  <tbody>
+  {%- for line in stock_lines %}
+    <tr><td>{{ line.movement }}</td><td>{{ line.location }}</td><td>{{ line.lot }}</td><td>{{ line.kind }}</td><td>{{ line.quantity }}</td><td>{{ line.unit }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endcall %}
+{% call ui::card(id="planning-item-bom", title="BOM components", class="mt-3", inner_class="p-0") %}
+{%- if bom_lines.is_empty() %}
+<p>No BOM lines projected. Factory publishes no formula change event yet, so Planning has nothing to copy; this is listed in the domain README as a follow-up.</p>
+{%- else %}
+<table>
+  <thead><tr><th>Component</th><th>Line</th><th>Quantity</th><th>Unit</th></tr></thead>
+  <tbody>
+  {%- for line in bom_lines %}
+    <tr><td>{{ line.component }}</td><td>{{ line.line }}</td><td>{{ line.quantity }}</td><td>{{ line.unit }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endcall %}
+{% call ui::card(id="planning-item-routing", title="Routing", class="mt-3", inner_class="p-0") %}
+{%- if routing_lines.is_empty() %}
+<p>No routing operations projected. Factory publishes no routing change event yet; this is listed in the domain README as a follow-up.</p>
+{%- else %}
+<table>
+  <thead><tr><th>Operation</th><th>Name</th><th>Work centre</th><th>Setup minutes</th><th>Run minutes</th></tr></thead>
+  <tbody>
+  {%- for line in routing_lines %}
+    <tr><td>{{ line.operation }}</td><td>{{ line.name }}</td><td>{{ line.work_centre }}</td><td>{{ line.setup }}</td><td>{{ line.run }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{% endcall %}
+{%- endif %}
+{% endcall %}
+</div>

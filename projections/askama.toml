@@ -1,0 +1,4 @@
+# The projections pages compose the shared Base UI macros (components,
+# feedback, flex table) from the mounted Platform checkout.
+[general]
+dirs = ["templates", "../../../base/ui/templates"]

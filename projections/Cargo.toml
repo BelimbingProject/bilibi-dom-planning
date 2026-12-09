@@ -1,0 +1,28 @@
+# Planning projections; mounted in the Bilibi workspace.
+[package]
+name = "bilibi-planning-projections"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+askama.workspace = true
+bilibi-agent-api.workspace = true
+bilibi-authz.workspace = true
+bilibi-company.workspace = true
+bilibi-database.workspace = true
+bilibi-events.workspace = true
+bilibi-menu.workspace = true
+bilibi-module-registry.workspace = true
+bilibi-tenancy.workspace = true
+bilibi-ui.workspace = true
+inventory.workspace = true
+jiff = "0.2.38"
+rust_decimal.workspace = true
+serde_json.workspace = true
+tokio-postgres.workspace = true
+
+[dev-dependencies]
+bilibi-planning-walkthrough = { path = "fixtures/walkthrough" }
