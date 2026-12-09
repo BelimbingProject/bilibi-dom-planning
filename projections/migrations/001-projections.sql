@@ -17,7 +17,7 @@ CREATE TABLE planning_projections_events (
   subject varchar(200) NOT NULL,
   company_id bigint NOT NULL,
   payload jsonb NOT NULL,
-  recorded_at timestamp(6) NOT NULL DEFAULT now(),
+  recorded_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_events_event_unique UNIQUE (tenant_id, event_id),
   CONSTRAINT planning_projections_events_ids CHECK (event_id > 0 AND company_id > 0),
   CONSTRAINT planning_projections_events_version CHECK (event_version > 0)
@@ -43,8 +43,8 @@ CREATE TABLE planning_projections_demand (
   status varchar(20) NOT NULL,
   revision bigint NOT NULL DEFAULT 0,
   event_id bigint NOT NULL,
-  occurred_at timestamp(6) NOT NULL DEFAULT now(),
-  updated_at timestamp(6) NOT NULL DEFAULT now(),
+  occurred_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_demand_key
     UNIQUE (tenant_id, company_id, source, source_id, line_number),
   CONSTRAINT planning_projections_demand_quantity CHECK (quantity >= 0),
@@ -67,7 +67,7 @@ CREATE TABLE planning_projections_fulfilment (
   part_index integer NOT NULL DEFAULT 1,
   quantity numeric(20, 4) NOT NULL,
   event_id bigint NOT NULL,
-  updated_at timestamp(6) NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_fulfilment_key
     UNIQUE (tenant_id, company_id, source, source_id, part_index),
   CONSTRAINT planning_projections_fulfilment_ids
@@ -94,8 +94,8 @@ CREATE TABLE planning_projections_supply (
   status varchar(20) NOT NULL,
   revision bigint NOT NULL DEFAULT 0,
   event_id bigint NOT NULL,
-  occurred_at timestamp(6) NOT NULL DEFAULT now(),
-  updated_at timestamp(6) NOT NULL DEFAULT now(),
+  occurred_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_supply_key
     UNIQUE (tenant_id, company_id, source, source_id, line_ref),
   CONSTRAINT planning_projections_supply_quantity CHECK (quantity >= 0)
@@ -119,7 +119,7 @@ CREATE TABLE planning_projections_stock (
   quantity numeric(20, 4) NOT NULL,
   unit varchar(32) NOT NULL DEFAULT '',
   event_id bigint NOT NULL,
-  occurred_at timestamp(6) NOT NULL DEFAULT now(),
+  occurred_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_stock_key UNIQUE (tenant_id, company_id, movement_ref)
 );
 CREATE INDEX planning_projections_stock_item_index
@@ -140,7 +140,7 @@ CREATE TABLE planning_projections_bom (
   revision bigint NOT NULL DEFAULT 0,
   source varchar(40) NOT NULL,
   event_id bigint NOT NULL,
-  updated_at timestamp(6) NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_bom_key
     UNIQUE (tenant_id, company_id, parent_item_ref, line_number),
   CONSTRAINT planning_projections_bom_quantity CHECK (quantity > 0)
@@ -162,7 +162,7 @@ CREATE TABLE planning_projections_routing (
   revision bigint NOT NULL DEFAULT 0,
   source varchar(40) NOT NULL,
   event_id bigint NOT NULL,
-  updated_at timestamp(6) NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT planning_projections_routing_key
     UNIQUE (tenant_id, company_id, item_ref, operation_number)
 );
@@ -172,6 +172,6 @@ CREATE TABLE planning_projections_state (
   tenant_id bigint PRIMARY KEY,
   last_event_id bigint NOT NULL DEFAULT 0,
   folded_events bigint NOT NULL DEFAULT 0,
-  rebuilt_at timestamp(6),
-  updated_at timestamp(6) NOT NULL DEFAULT now()
+  rebuilt_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
