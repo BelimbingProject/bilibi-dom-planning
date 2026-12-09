@@ -11,7 +11,7 @@
 //! treated as having zero components.
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The most items one run plans; a larger explosion is cut and reported.
 pub const MAX_ITEMS: usize = 500;
@@ -170,40 +170,121 @@ fn levels(
     bom: &BTreeMap<&str, Vec<&BomLine>>,
     items: &BTreeSet<&str>,
 ) -> (BTreeMap<String, i32>, BTreeSet<String>) {
-    let mut level: BTreeMap<String, i32> =
-        items.iter().map(|item| ((*item).to_owned(), 0)).collect();
-    // Longest path from a root: at most one relaxation per edge in an acyclic
-    // graph, so anything still moving after `items` rounds is in a cycle.
-    let mut still_moving = false;
-    for _ in 0..items.len() {
-        let mut moved = false;
-        for (parent, lines) in bom {
-            let parent_level = level.get(*parent).copied().unwrap_or(0);
-            for line in lines {
-                let entry = level.entry(line.component_item_ref.clone()).or_insert(0);
-                if parent_level + 1 > *entry {
-                    *entry = parent_level + 1;
-                    moved = true;
+    let names: Vec<&str> = items.iter().copied().collect();
+    let index: BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| (*name, at))
+        .collect();
+    let mut edges = vec![Vec::new(); names.len()];
+    let mut reverse = vec![Vec::new(); names.len()];
+    for (parent, lines) in bom {
+        let Some(&from) = index.get(*parent) else {
+            continue;
+        };
+        for line in lines {
+            let Some(&to) = index.get(line.component_item_ref.as_str()) else {
+                continue;
+            };
+            edges[from].push(to);
+            reverse[to].push(from);
+        }
+    }
+
+    // Kosaraju: finish order on the graph, then the reverse graph in reverse
+    // finish order gives the strongly connected components.
+    let mut seen = vec![false; names.len()];
+    let mut order = Vec::with_capacity(names.len());
+    for start in 0..names.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stack = vec![(start, 0usize)];
+        while let Some(&(at, next)) = stack.last() {
+            if next < edges[at].len() {
+                let child = edges[at][next];
+                stack.last_mut().expect("stack is not empty").1 += 1;
+                if !seen[child] {
+                    seen[child] = true;
+                    stack.push((child, 0));
+                }
+            } else {
+                order.push(at);
+                stack.pop();
+            }
+        }
+    }
+    let mut component = vec![usize::MAX; names.len()];
+    let mut components: Vec<Vec<usize>> = Vec::new();
+    for &start in order.iter().rev() {
+        if component[start] != usize::MAX {
+            continue;
+        }
+        let id = components.len();
+        component[start] = id;
+        let mut members = Vec::new();
+        let mut stack = vec![start];
+        while let Some(at) = stack.pop() {
+            members.push(at);
+            for &parent in &reverse[at] {
+                if component[parent] == usize::MAX {
+                    component[parent] = id;
+                    stack.push(parent);
                 }
             }
         }
-        still_moving = moved;
-        if !moved {
-            break;
+        components.push(members);
+    }
+
+    // The condensation is a DAG; its longest path is each item's level. A
+    // component with more than one member (or a self edge) is a real cycle.
+    let mut component_edges = vec![Vec::new(); components.len()];
+    let mut indegree = vec![0usize; components.len()];
+    for (from, children) in edges.iter().enumerate() {
+        for &to in children {
+            let (from, to) = (component[from], component[to]);
+            if from != to {
+                component_edges[from].push(to);
+                indegree[to] += 1;
+            }
         }
     }
+    let mut component_level = vec![0i32; components.len()];
+    let mut queue: VecDeque<usize> = indegree
+        .iter()
+        .enumerate()
+        .filter(|(_, count)| **count == 0)
+        .map(|(at, _)| at)
+        .collect();
+    while let Some(at) = queue.pop_front() {
+        for &child in &component_edges[at] {
+            component_level[child] = component_level[child].max(component_level[at] + 1);
+            indegree[child] -= 1;
+            if indegree[child] == 0 {
+                queue.push_back(child);
+            }
+        }
+    }
+
     let mut cyclic = BTreeSet::new();
-    if still_moving {
-        for (parent, lines) in bom {
-            let parent_level = level.get(*parent).copied().unwrap_or(0);
-            for line in lines {
-                let child_level = level.get(&line.component_item_ref).copied().unwrap_or(0);
-                if child_level <= parent_level {
-                    cyclic.insert(line.component_item_ref.clone());
-                }
+    for members in &components {
+        if members.len() > 1 {
+            for &at in members {
+                cyclic.insert(names[at].to_owned());
             }
         }
     }
+    for (at, children) in edges.iter().enumerate() {
+        if children.contains(&at) {
+            cyclic.insert(names[at].to_owned());
+        }
+    }
+    let level = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| ((*name).to_owned(), component_level[component[at]]))
+        .collect();
     (level, cyclic)
 }
 
