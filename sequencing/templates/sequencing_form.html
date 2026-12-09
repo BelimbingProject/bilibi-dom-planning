@@ -1,0 +1,12 @@
+{#- One inline sequencing form: its fields and its submit button, through the
+    shared form and button macros. -#}
+{%- import "forms.html" as forms -%}
+{%- import "components.html" as ui -%}
+{% call forms::form(id=id, event=event) %}
+<div class="grid gap-x-3 {% if wide %}sm:grid-cols-2 lg:grid-cols-4{% else %}sm:grid-cols-2 lg:grid-cols-3{% endif %}">
+{%- for field in fields %}{{ field|safe }}{% endfor %}
+</div>
+<div class="mt-3">
+{% call ui::button(button_type="submit", variant=bilibi_ui::ButtonVariant::Primary, working=working) %}{{ submit }}{% endcall %}
+</div>
+{% endcall %}

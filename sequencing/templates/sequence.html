@@ -1,0 +1,30 @@
+{#- One sequencing schedule: its facts, the jobs of each machine, and what it
+    could not place. -#}
+{%- import "components.html" as ui -%}
+<div data-shared-ui>
+{% call ui::page(id="planning-sequencing-schedule") %}
+{%- if no_company %}
+{% call ui::card(id="planning-sequencing-no-desk", title="No desk yet") %}
+<p>You are signed in, but you have no company desk. Ask someone who manages company access to give you a desk, then switch to it in the top bar.</p>
+{% endcall %}
+{%- else %}
+{{ header|safe }}
+{{ flash|safe }}
+{% if !notice.is_empty() %}<p role="status" class="mb-2 text-sm text-warning-ink">{{ notice }}</p>{% endif %}
+<p class="mb-3 text-xs text-ink-subtle">{{ facts }}</p>
+{% call ui::card(id="planning-sequencing-jobs", title="By machine", inner_class="p-0") %}
+{% if machines_empty %}
+<p class="p-2 text-sm text-ink-muted">Nothing is placed yet: every job is under Unscheduled with its reason.</p>
+{% endif %}
+{% for section in machines %}
+<h3 class="px-2 pt-2 text-sm font-medium text-ink">{{ section.machine_ref }}</h3>
+{{ section.table|safe }}
+{% endfor %}
+{% endcall %}
+{% call ui::card(id="planning-sequencing-unscheduled", title="Unscheduled", inner_class="p-0", class="mt-3") %}
+{{ unscheduled_table|safe }}
+{% endcall %}
+{{ dialogs|safe }}
+{%- endif %}
+{% endcall %}
+</div>
