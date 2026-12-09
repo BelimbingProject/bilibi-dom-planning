@@ -88,7 +88,9 @@ pub(super) struct RunsPage {
     company: i64,
     state: ListState,
     columns: ListColumns,
+    policy_columns: ListColumns,
     rows_changed: bool,
+    policies_changed: bool,
     shown: usize,
     flash: Option<(StatusKind, String)>,
     notice: String,
@@ -121,7 +123,19 @@ impl RunsPage {
                     BuiltinColumn::new("created", "Created"),
                 ],
             )?,
+            policy_columns: columns(
+                "planning-mrp-policies",
+                vec![
+                    BuiltinColumn::new("item", "Item"),
+                    BuiltinColumn::new("source", "Source"),
+                    BuiltinColumn::new("lead", "Lead time (days)"),
+                    BuiltinColumn::new("lot", "Lot size"),
+                    BuiltinColumn::new("minimum", "Minimum"),
+                    BuiltinColumn::new("safety", "Safety stock"),
+                ],
+            )?,
             rows_changed: true,
+            policies_changed: true,
             shown: 0,
             flash: None,
             notice: String::new(),
@@ -154,6 +168,7 @@ impl RunsPage {
         value: &Value,
     ) -> Result<()> {
         let get = |key: &str| value.get(key).and_then(Value::as_str);
+        self.notice.clear();
         match get("type").ok_or(Error::Invalid)? {
             "filters" => self.state.apply_filters(
                 &params::form_values_checked(value, FILTERS_FORM, params::FIELD_LIMIT)
@@ -166,6 +181,13 @@ impl RunsPage {
                         .map_err(Error::refused)?,
                 );
                 self.rows_changed = false;
+            }
+            "policies_grid" => {
+                let _ = self.policy_columns.handle(
+                    &params::string_values_checked(value, params::FIELD_LIMIT)
+                        .map_err(Error::refused)?,
+                );
+                self.policies_changed = false;
             }
             "clear-flash" => {
                 if self
@@ -394,18 +416,32 @@ impl RunsPage {
         authorize(&**client, scope, self.company, VIEW).await?;
         let limit = i64::try_from(self.state.page_size).map_err(|_| Error::Invalid)?;
         let offset = i64::try_from(self.state.offset()).map_err(|_| Error::Invalid)?;
-        let (runs, total) =
+        let (mut runs, mut total) =
             reads::runs(&**client, self.tenant, self.company, limit, offset).await?;
-        let counts = PageCounts::new(
+        let mut counts = PageCounts::new(
             self.state.page,
             self.state.page_size,
             u64::try_from(total).unwrap_or(0),
         );
+        if self.state.clamp_to_last_page(counts.total_pages, true) {
+            let offset = i64::try_from(self.state.offset()).map_err(|_| Error::Invalid)?;
+            (runs, total) =
+                reads::runs(&**client, self.tenant, self.company, limit, offset).await?;
+            counts = PageCounts::new(
+                self.state.page,
+                self.state.page_size,
+                u64::try_from(total).unwrap_or(0),
+            );
+        }
         self.shown = runs.len();
         if self.rows_changed {
             self.columns.load(&runs, |run| run.run_number.clone());
         }
         let policies = reads::policies(&**client, self.tenant, self.company).await?;
+        if self.policies_changed {
+            self.policy_columns
+                .load(&policies, |policy| policy.item_ref.clone());
+        }
         let compact = self.columns.mode() == RowMode::Compact;
         let mut rows = Vec::with_capacity(runs.len());
         for run in &runs {
@@ -450,7 +486,7 @@ impl RunsPage {
         table.add_query = &self.columns.add_query;
         table.caption = "MRP runs";
         table.framed = false;
-        if runs.is_empty() {
+        if total == 0 {
             table.empty = Some(TableEmpty::Content(Html::text(
                 "No MRP run recorded for this company yet. Run one above.",
             )));
@@ -478,20 +514,13 @@ impl RunsPage {
             row.dom_id = Some(format!("mrp-policy-{}", item_id(&policy.item_ref)));
             policy_rows.push(row);
         }
-        let policy_columns = columns(
-            "planning-mrp-policies",
-            vec![
-                BuiltinColumn::new("item", "Item"),
-                BuiltinColumn::new("source", "Source"),
-                BuiltinColumn::new("lead", "Lead time (days)"),
-                BuiltinColumn::new("lot", "Lot size"),
-                BuiltinColumn::new("minimum", "Minimum"),
-                BuiltinColumn::new("safety", "Safety stock"),
-            ],
-        )?;
-        let mut policies_table =
-            FlexTable::new("mrp-policies", policy_columns.flex_columns(), policy_rows);
+        let mut policies_table = FlexTable::new(
+            "mrp-policies",
+            self.policy_columns.flex_columns(),
+            policy_rows,
+        );
         policies_table.event = "policies_grid";
+        policies_table.zoom = self.policy_columns.zoom;
         policies_table.caption = "Item planning policy";
         policies_table.framed = false;
         policies_table.actions = true;
@@ -657,6 +686,7 @@ impl LiveState<Scope, Error> for RunsPage {
     fn update<'a>(&'a mut self, request: LiveRequest<'a, Scope>) -> LiveFuture<'a, Error> {
         Box::pin(async move {
             self.rows_changed = true;
+            self.policies_changed = true;
             match request.input {
                 LiveInput::Refresh => {}
                 LiveInput::Params(values) => self.state = state_of(values, &RUNS_SPEC)?,

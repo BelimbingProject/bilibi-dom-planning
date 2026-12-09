@@ -266,7 +266,7 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
         by_level.entry(*at).or_default().push(item.as_str());
     }
     let mut processed = 0usize;
-    for at in 0..=MAX_LEVEL {
+    'levels: for at in 0..=MAX_LEVEL {
         let Some(entries) = by_level.get(&at) else {
             continue;
         };
@@ -283,7 +283,7 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
                         "The run reached {MAX_ITEMS} items and stopped planning; narrow it with an item filter."
                     ),
                 });
-                break;
+                break 'levels;
             }
             processed += 1;
             let policy = snapshot

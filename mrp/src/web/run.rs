@@ -211,7 +211,7 @@ impl RunPage {
         let lines = reads::lines(&**client, self.tenant, self.company, self.run_id).await?;
         let limit = i64::try_from(self.state.page_size).map_err(|_| Error::Invalid)?;
         let offset = i64::try_from(self.state.offset()).map_err(|_| Error::Invalid)?;
-        let (orders, order_total) = reads::orders(
+        let (mut orders, mut order_total) = reads::orders(
             &**client,
             self.tenant,
             self.company,
@@ -220,11 +220,28 @@ impl RunPage {
             offset,
         )
         .await?;
-        let counts = PageCounts::new(
+        let mut counts = PageCounts::new(
             self.state.page,
             self.state.page_size,
             u64::try_from(order_total).unwrap_or(0),
         );
+        if self.state.clamp_to_last_page(counts.total_pages, true) {
+            let offset = i64::try_from(self.state.offset()).map_err(|_| Error::Invalid)?;
+            (orders, order_total) = reads::orders(
+                &**client,
+                self.tenant,
+                self.company,
+                self.run_id,
+                limit,
+                offset,
+            )
+            .await?;
+            counts = PageCounts::new(
+                self.state.page,
+                self.state.page_size,
+                u64::try_from(order_total).unwrap_or(0),
+            );
+        }
         self.shown = orders.len();
         if self.rows_changed {
             self.columns
@@ -259,7 +276,7 @@ impl RunPage {
         table.framed = false;
         table.actions = true;
         table.phone_columns = vec!["order", "item", "quantity", "status"];
-        if orders.is_empty() {
+        if order_total == 0 {
             table.empty = Some(TableEmpty::Content(Html::text(
                 "This run planned no orders: demand was covered by stock and open supply, or there was no demand.",
             )));
