@@ -61,7 +61,7 @@ The rebuild operation clears the derived tables and folds the inbox again in
 recording order, in one transaction. Because the fold is the same function the
 subscriber uses, a rebuild reproduces the projection exactly. The walkthrough
 proves both facts: it re-delivers an event and compares the inbox, demand,
-stock and fulfilment totals, then rebuilds and compares them again.
+supply, stock and fulfilment totals, then rebuilds and compares them again.
 
 ## The read contract
 

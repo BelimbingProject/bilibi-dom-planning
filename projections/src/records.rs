@@ -271,6 +271,12 @@ pub async fn item(
             let quantity: Decimal = row.get(4);
             let delivered: Decimal = row.get(5);
             let returned: Decimal = row.get(6);
+            let status: String = row.get(7);
+            let open = if status == "confirmed" {
+                (quantity - delivered + returned).max(Decimal::ZERO)
+            } else {
+                Decimal::ZERO
+            };
             DemandLine {
                 source_number: row.get(0),
                 line_number: row.get(1),
@@ -279,8 +285,8 @@ pub async fn item(
                 quantity,
                 delivered,
                 returned,
-                open: (quantity - delivered + returned).max(Decimal::ZERO),
-                status: row.get(7),
+                open,
+                status,
             }
         })
         .collect();

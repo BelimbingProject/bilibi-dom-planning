@@ -122,7 +122,7 @@ async fn run_until<T>(
 
 async fn counts(
     checking: &bilibi_walkthrough_fixture::Checking,
-) -> Result<(i64, String, String, String)> {
+) -> Result<(i64, String, String, String, String)> {
     let row = checking
         .query_one(
             "SELECT (SELECT count(*) FROM planning_projections_events WHERE tenant_id=$1), \
@@ -136,11 +136,17 @@ async fn counts(
                        ON f.order_id=d.source_id AND f.order_line_number=d.line_number \
                      WHERE d.tenant_id=$1), \
                     (SELECT trim_scale(coalesce(sum(quantity),0))::text FROM planning_projections_stock WHERE tenant_id=$1), \
-                    (SELECT trim_scale(coalesce(sum(quantity),0))::text FROM planning_projections_fulfilment WHERE tenant_id=$1)",
+                    (SELECT trim_scale(coalesce(sum(quantity),0))::text FROM planning_projections_fulfilment WHERE tenant_id=$1), \
+                    (SELECT trim_scale(coalesce(sum(CASE \
+                       WHEN source='purchase_order' AND status IN ('approved','sent','partially_received') \
+                         THEN GREATEST(quantity - received_quantity, 0) \
+                       WHEN source='transfer_shipment' THEN quantity \
+                       WHEN source='transfer_receipt' THEN -quantity \
+                       ELSE 0 END),0))::text FROM planning_projections_supply WHERE tenant_id=$1)",
             &[&TENANT],
         )
         .await?;
-    Ok((row.get(0), row.get(1), row.get(2), row.get(3)))
+    Ok((row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
 }
 
 async fn projected_widget(registry: &Registry, db: &mut Db, who: &Scope) -> Result<Value> {
@@ -734,7 +740,7 @@ pub async fn run(url: &str) -> Result<()> {
     let expected_stock = if has_warehouse { "11" } else { "7" };
     run_until(&pool, &services, async {
         for _ in 0..400 {
-            let (_, demand, stock, fulfilment) = counts(&checking).await?;
+            let (_, demand, stock, fulfilment, _) = counts(&checking).await?;
             if demand == "9" && stock == expected_stock && fulfilment == "7" {
                 return Ok(());
             }
@@ -806,7 +812,8 @@ pub async fn run(url: &str) -> Result<()> {
         "an event for a missing company is acknowledged and reported, not retried",
     )?;
 
-    let (events_before, demand_before, stock_before, fulfilment_before) = counts(&checking).await?;
+    let (events_before, demand_before, stock_before, fulfilment_before, supply_before) =
+        counts(&checking).await?;
     check(
         events_before >= 3,
         "every delivered event landed once in the inbox",
@@ -859,6 +866,40 @@ pub async fn run(url: &str) -> Result<()> {
         "purchase-order supply without item identity is reported, not dropped",
     )?;
 
+    enqueue_event(
+        db,
+        &boundary,
+        &queue,
+        &checking,
+        "commerce/sales",
+        "commerce/sales.order_status_changed",
+        "order:9002",
+        "order:9002:revision:1:status:line:1",
+        json!({"company_id":COMPANY,"order_id":9002,"order_number":"9002","revision":1,
+            "order_status":"draft","part_index":1,"part_count":1,
+            "lines":[{"line_number":1,"product_id":101,"product_code":ITEM,
+                "description":"Widget A","unit":"pcs","quantity":"5"}]}),
+    )
+    .await?;
+    run_until(&pool, &services, async {
+        for _ in 0..200 {
+            let row = checking
+                .query_opt(
+                    "SELECT 1 FROM planning_projections_demand \
+                     WHERE tenant_id=$1 AND company_id=$2 AND source_id=9002",
+                    &[&TENANT, &COMPANY],
+                )
+                .await?;
+            if row.is_some() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        check(false, "timed out waiting for the unconfirmed demand line")
+    })
+    .await?;
+    db.release();
+
     let mut read_db = pool.open();
     let detail = registry
         .read(
@@ -875,8 +916,17 @@ pub async fn run(url: &str) -> Result<()> {
     drop(read_db);
     let detail = detail["result"].clone();
     let demand_lines = detail["demand"].as_array().ok_or(Error::Invalid)?;
+    let draft = demand_lines
+        .iter()
+        .find(|line| line["source_number"].as_str() == Some("9002"))
+        .ok_or(Error::NotFound)?;
+    check(
+        draft["open"].as_str() == Some("0") && draft["status"].as_str() == Some("draft"),
+        "an unconfirmed order line keeps its row but no open demand",
+    )?;
     let open: Vec<&str> = demand_lines
         .iter()
+        .filter(|line| line["source_number"].as_str() != Some("9002"))
         .filter_map(|line| line["open"].as_str())
         .collect();
     check(
@@ -924,18 +974,21 @@ pub async fn run(url: &str) -> Result<()> {
         check(false, "timed out waiting for the re-delivery")
     })
     .await?;
-    let (events_after, demand_after, stock_after, fulfilment_after) = counts(&checking).await?;
+    let (events_after, demand_after, stock_after, fulfilment_after, supply_after) =
+        counts(&checking).await?;
     check(
         (
             events_after,
             demand_after.as_str(),
             stock_after.as_str(),
             fulfilment_after.as_str(),
+            supply_after.as_str(),
         ) == (
             events_before,
             demand_before.as_str(),
             stock_before.as_str(),
             fulfilment_before.as_str(),
+            supply_before.as_str(),
         ),
         "re-delivering the same event changes no count",
     )?;
@@ -950,7 +1003,7 @@ pub async fn run(url: &str) -> Result<()> {
     )
     .await?;
     db.release();
-    let (events_rebuilt, demand_rebuilt, stock_rebuilt, fulfilment_rebuilt) =
+    let (events_rebuilt, demand_rebuilt, stock_rebuilt, fulfilment_rebuilt, supply_rebuilt) =
         counts(&checking).await?;
     check(
         (
@@ -958,11 +1011,13 @@ pub async fn run(url: &str) -> Result<()> {
             demand_rebuilt.as_str(),
             stock_rebuilt.as_str(),
             fulfilment_rebuilt.as_str(),
+            supply_rebuilt.as_str(),
         ) == (
             events_before,
             demand_before.as_str(),
             stock_before.as_str(),
             fulfilment_before.as_str(),
+            supply_before.as_str(),
         ),
         "a rebuild from scratch reproduces the same projection",
     )?;
