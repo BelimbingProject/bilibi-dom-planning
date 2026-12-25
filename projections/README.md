@@ -26,7 +26,7 @@ Six projection tables, the state row and the inbox:
 All rows carry `tenant_id`, and every business row carries `company_id`. The
 tables are additive: later slices add tables and columns, never reset them.
 
-## Events read (all version 1)
+## Events read (versions 1 and 2 for Commerce order/return events; version 1 otherwise)
 
 | Event | Fields used |
 | --- | --- |

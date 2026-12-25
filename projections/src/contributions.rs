@@ -66,9 +66,9 @@ inventory::submit! {
 inventory::submit! {
     Contribution::new(SUBSCRIBERS, "planning/projections.inbound", provenance!(), &Subscriber {
         events: &[
-            On { event: "commerce/sales.order_status_changed", versions: &[1] },
+            On { event: "commerce/sales.order_status_changed", versions: &[1, 2] },
             On { event: "commerce/sales.delivery_delivered", versions: &[1] },
-            On { event: "commerce/sales.return_received", versions: &[1] },
+            On { event: "commerce/sales.return_received", versions: &[1, 2] },
             On { event: "supply_chain/purchasing.order_approved", versions: &[1] },
             On { event: "supply_chain/purchasing.order_amended", versions: &[1] },
             On { event: "supply_chain/purchasing.order_status_changed", versions: &[1] },
