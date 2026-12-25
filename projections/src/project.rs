@@ -94,7 +94,13 @@ pub(crate) async fn apply(
     tenant: i64,
     event: &Recorded<'_>,
 ) -> Result<Vec<Change>> {
-    if event.id <= 0 || event.version != 1 || event.name.is_empty() {
+    let valid_version = match event.name {
+        "commerce/sales.order_status_changed" | "commerce/sales.return_received" => {
+            matches!(event.version, 1 | 2)
+        }
+        _ => event.version == 1,
+    };
+    if event.id <= 0 || !valid_version || event.name.is_empty() {
         return Err(Error::Invalid);
     }
     let company = positive(event.payload.get("company_id"), "company_id")?;
