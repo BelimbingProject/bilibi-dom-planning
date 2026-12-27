@@ -96,7 +96,7 @@ pub(super) struct SchedulesPage {
     shown: usize,
     may_run: bool,
     flash: Option<(StatusKind, String)>,
-    notice: String,
+    notice: Option<(StatusKind, String)>,
     schedule: ScheduleDraft,
     machine: MachineDraft,
     calendar: CalendarDraft,
@@ -164,7 +164,7 @@ impl SchedulesPage {
             shown: 0,
             may_run: false,
             flash: None,
-            notice: String::new(),
+            notice: None,
             schedule: ScheduleDraft::default(),
             machine: MachineDraft::default(),
             calendar: CalendarDraft::default(),
@@ -197,7 +197,6 @@ impl SchedulesPage {
         value: &Value,
     ) -> Result<()> {
         let get = |key: &str| value.get(key).and_then(Value::as_str);
-        self.notice.clear();
         match get("type").ok_or(Error::Invalid)? {
             "filters" => self.state.apply_filters(
                 &params::form_values_checked(value, FILTERS_FORM, params::FIELD_LIMIT)
@@ -286,7 +285,7 @@ impl SchedulesPage {
                     }
                     Err(ContractError::InvalidInput(fields)) => {
                         self.schedule.errors = fields;
-                        self.notice = "Check the schedule form.".into();
+                        self.notice = Some((StatusKind::Error, "Check the schedule form.".into()));
                     }
                     Err(other) => self.flash = Some((StatusKind::Error, other.to_string())),
                 }
@@ -773,9 +772,7 @@ impl SchedulesPage {
             self.columns.flex_columns(),
             schedule_rows,
         );
-        schedules_table.zoom = self.columns.zoom;
-        schedules_table.suggestions = self.columns.flex_suggestions();
-        schedules_table.add_query = &self.columns.add_query;
+        self.columns.apply_to(&mut schedules_table);
         schedules_table.event = "schedules_grid";
         schedules_table.caption = "Schedules";
         schedules_table.framed = false;
@@ -984,7 +981,6 @@ impl SchedulesPage {
             no_company: false,
             header: header.to_string(),
             flash: flash_map(&self.flash)?,
-            notice: self.notice.clone(),
             may_run: self.may_run,
             sequence_form,
             no_runs_note,
@@ -1080,7 +1076,7 @@ impl LiveState<Scope, Error> for SchedulesPage {
                 html,
                 query: self.state.to_params(),
                 rows: self.shown,
-                notice: self.notice.clone(),
+                notice: self.notice.take(),
                 ..LiveBody::default()
             })
         })
@@ -1093,7 +1089,6 @@ pub(super) struct SchedulesView {
     no_company: bool,
     header: String,
     flash: String,
-    notice: String,
     may_run: bool,
     sequence_form: String,
     no_runs_note: String,
@@ -1116,7 +1111,6 @@ impl SchedulesView {
             no_company: true,
             header: String::new(),
             flash: String::new(),
-            notice: String::new(),
             may_run: false,
             sequence_form: String::new(),
             no_runs_note: String::new(),

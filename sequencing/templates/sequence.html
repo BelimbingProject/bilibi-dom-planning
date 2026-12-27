@@ -10,7 +10,6 @@
 {%- else %}
 {{ header|safe }}
 {{ flash|safe }}
-{% if !notice.is_empty() %}<p role="status" class="mb-2 text-sm text-warning-ink">{{ notice }}</p>{% endif %}
 <p class="mb-3 text-xs text-ink-subtle">{{ facts }}</p>
 {% call ui::card(id="planning-sequencing-jobs", title="By machine", inner_class="p-0") %}
 {% if machines_empty %}

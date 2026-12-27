@@ -10,7 +10,6 @@
 {%- else %}
 {{ header|safe }}
 {{ flash|safe }}
-{% if !notice.is_empty() %}<p role="status" class="mb-2 text-sm text-warning-ink">{{ notice }}</p>{% endif %}
 {% call ui::card(id="planning-mrp-run-facts", title="Run inputs") %}
 {{ facts|safe }}
 {% endcall %}

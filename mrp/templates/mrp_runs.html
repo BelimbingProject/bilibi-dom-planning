@@ -11,7 +11,6 @@
 {%- else %}
 {{ header|safe }}
 {{ flash|safe }}
-{% if !notice.is_empty() %}<p role="status" class="mb-2 text-sm text-warning-ink">{{ notice }}</p>{% endif %}
 {% if may_run %}
 {% call ui::card(id="planning-mrp-run-card", title="Run MRP") %}
 <p class="mb-3 text-sm text-ink-muted">Explode open demand through the BOM, net on hand and open supply, and record the planned orders. It reads only Planning's own projections; a make item with no projected BOM is reported in the run's messages instead of being exploded as zero.</p>

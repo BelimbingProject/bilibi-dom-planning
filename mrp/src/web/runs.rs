@@ -94,7 +94,7 @@ pub(super) struct RunsPage {
     shown: usize,
     may_run: bool,
     flash: Option<(StatusKind, String)>,
-    notice: String,
+    notice: Option<(StatusKind, String)>,
     run: RunDraft,
     policy: Option<PolicyDraft>,
     remove: Option<String>,
@@ -140,7 +140,7 @@ impl RunsPage {
             shown: 0,
             may_run: false,
             flash: None,
-            notice: String::new(),
+            notice: None,
             run: RunDraft::default(),
             policy: None,
             remove: None,
@@ -170,7 +170,6 @@ impl RunsPage {
         value: &Value,
     ) -> Result<()> {
         let get = |key: &str| value.get(key).and_then(Value::as_str);
-        self.notice.clear();
         match get("type").ok_or(Error::Invalid)? {
             "filters" => self.state.apply_filters(
                 &params::form_values_checked(value, FILTERS_FORM, params::FIELD_LIMIT)
@@ -252,7 +251,7 @@ impl RunsPage {
                     }
                     Err(ContractError::InvalidInput(fields)) => {
                         self.run.errors = fields;
-                        self.notice = "Check the run form.".into();
+                        self.notice = Some((StatusKind::Error, "Check the run form.".into()));
                     }
                     Err(other) => {
                         self.flash = Some((StatusKind::Error, other.to_string()));
@@ -490,9 +489,7 @@ impl RunsPage {
             rows.push(row);
         }
         let mut table = FlexTable::new("mrp-runs", self.columns.flex_columns(), rows);
-        table.zoom = self.columns.zoom;
-        table.suggestions = self.columns.flex_suggestions();
-        table.add_query = &self.columns.add_query;
+        self.columns.apply_to(&mut table);
         table.caption = "MRP runs";
         table.framed = false;
         if total == 0 {
@@ -558,7 +555,6 @@ impl RunsPage {
             no_company: false,
             header: header.to_string(),
             flash: flash_map(&self.flash)?,
-            notice: self.notice.clone(),
             may_run: self.may_run,
             run_fields: self.run_fields(),
             runs_table: render(&table)?.to_string(),
@@ -717,7 +713,7 @@ impl LiveState<Scope, Error> for RunsPage {
                 html,
                 query: self.state.to_params(),
                 rows: self.shown,
-                notice: self.notice.clone(),
+                notice: self.notice.take(),
                 ..LiveBody::default()
             })
         })
@@ -730,7 +726,6 @@ pub(super) struct RunsView {
     no_company: bool,
     header: String,
     flash: String,
-    notice: String,
     may_run: bool,
     run_fields: Vec<Field>,
     runs_table: String,
@@ -745,7 +740,6 @@ impl RunsView {
             no_company: true,
             header: String::new(),
             flash: String::new(),
-            notice: String::new(),
             may_run: false,
             run_fields: Vec::new(),
             runs_table: String::new(),
