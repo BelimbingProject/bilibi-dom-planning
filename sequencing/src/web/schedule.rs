@@ -37,7 +37,6 @@ pub(super) struct SchedulePage {
     shown: usize,
     may_firm: bool,
     flash: Option<(StatusKind, String)>,
-    notice: String,
     confirm: Option<Confirm>,
 }
 
@@ -86,7 +85,6 @@ impl SchedulePage {
             shown: 0,
             may_firm: false,
             flash: None,
-            notice: String::new(),
             confirm: None,
         })
     }
@@ -318,9 +316,7 @@ impl SchedulePage {
             let table_id = format!("sequencing-jobs-{}", item_id(machine_ref));
             let mut table = FlexTable::new(&table_id, self.columns.flex_columns(), rows);
             table.event = "jobs_grid";
-            table.zoom = self.columns.zoom;
-            table.suggestions = self.columns.flex_suggestions();
-            table.add_query = &self.columns.add_query;
+            self.columns.apply_to(&mut table);
             table.caption = "Jobs";
             table.framed = false;
             table.actions = self.may_firm;
@@ -391,7 +387,6 @@ impl SchedulePage {
             no_company: false,
             header: header.to_string(),
             flash: flash_map(&self.flash)?,
-            notice: self.notice.clone(),
             facts,
             machines: sections,
             machines_empty: by_machine.is_empty(),
@@ -476,7 +471,6 @@ impl LiveState<Scope, Error> for SchedulePage {
             Ok(LiveBody {
                 html,
                 rows: self.shown,
-                notice: self.notice.clone(),
                 ..LiveBody::default()
             })
         })
@@ -494,7 +488,6 @@ pub(super) struct ScheduleView {
     no_company: bool,
     header: String,
     flash: String,
-    notice: String,
     facts: String,
     machines: Vec<MachineSection>,
     machines_empty: bool,
@@ -508,7 +501,6 @@ impl ScheduleView {
             no_company: true,
             header: String::new(),
             flash: String::new(),
-            notice: String::new(),
             facts: String::new(),
             machines: Vec::new(),
             machines_empty: true,

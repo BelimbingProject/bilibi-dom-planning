@@ -42,7 +42,6 @@ pub(super) struct RunPage {
     may_firm: bool,
     may_cancel: bool,
     flash: Option<(StatusKind, String)>,
-    notice: String,
     confirm: Option<Confirm>,
 }
 
@@ -91,7 +90,6 @@ impl RunPage {
             may_firm: false,
             may_cancel: false,
             flash: None,
-            notice: String::new(),
             confirm: None,
         })
     }
@@ -280,9 +278,7 @@ impl RunPage {
             rows.push(row);
         }
         let mut table = FlexTable::new("mrp-orders", self.columns.flex_columns(), rows);
-        table.zoom = self.columns.zoom;
-        table.suggestions = self.columns.flex_suggestions();
-        table.add_query = &self.columns.add_query;
+        self.columns.apply_to(&mut table);
         table.caption = "Planned orders";
         table.framed = false;
         table.actions = self.may_firm || self.may_cancel;
@@ -343,7 +339,6 @@ impl RunPage {
             no_company: false,
             header: header.to_string(),
             flash: flash_map(&self.flash)?,
-            notice: self.notice.clone(),
             facts: facts.to_string(),
             messages: messages_html.to_string(),
             orders_table: render(&table)?.to_string(),
@@ -483,7 +478,6 @@ impl LiveState<Scope, Error> for RunPage {
                 html,
                 query: self.state.to_params(),
                 rows: self.shown,
-                notice: self.notice.clone(),
                 ..LiveBody::default()
             })
         })
@@ -496,7 +490,6 @@ pub(super) struct RunView {
     no_company: bool,
     header: String,
     flash: String,
-    notice: String,
     facts: String,
     messages: String,
     orders_table: String,
@@ -511,7 +504,6 @@ impl RunView {
             no_company: true,
             header: String::new(),
             flash: String::new(),
-            notice: String::new(),
             facts: String::new(),
             messages: String::new(),
             orders_table: String::new(),

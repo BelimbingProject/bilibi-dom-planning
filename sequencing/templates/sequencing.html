@@ -10,7 +10,6 @@
 {%- else %}
 {{ header|safe }}
 {{ flash|safe }}
-{% if !notice.is_empty() %}<p role="status" class="mb-2 text-sm text-warning-ink">{{ notice }}</p>{% endif %}
 {% call ui::card(id="planning-sequencing-schedules", title="Schedules", inner_class="p-0") %}
 {% if may_run %}
 {{ sequence_form|safe }}
