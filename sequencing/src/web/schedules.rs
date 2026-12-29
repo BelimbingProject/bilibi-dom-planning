@@ -123,10 +123,10 @@ impl SchedulesPage {
                     BuiltinColumn::new("number", "Schedule"),
                     BuiltinColumn::new("run", "MRP run"),
                     BuiltinColumn::new("as_of", "As of"),
-                    BuiltinColumn::new("horizon", "Horizon (days)"),
-                    BuiltinColumn::new("jobs", "Jobs"),
-                    BuiltinColumn::new("unscheduled", "Unscheduled"),
-                    BuiltinColumn::new("changeover", "Changeover (min)"),
+                    BuiltinColumn::new("horizon", "Horizon (days)").right(),
+                    BuiltinColumn::new("jobs", "Jobs").right(),
+                    BuiltinColumn::new("unscheduled", "Unscheduled").right(),
+                    BuiltinColumn::new("changeover", "Changeover (min)").right(),
                     BuiltinColumn::new("created", "Created"),
                 ],
             )?,
@@ -136,7 +136,7 @@ impl SchedulesPage {
                     BuiltinColumn::new("machine", "Machine"),
                     BuiltinColumn::new("name", "Name"),
                     BuiltinColumn::new("work_centre", "Work centre"),
-                    BuiltinColumn::new("capacity", "Minutes/day"),
+                    BuiltinColumn::new("capacity", "Minutes/day").right(),
                 ],
             )?,
             changeover_columns: columns(
@@ -145,7 +145,7 @@ impl SchedulesPage {
                     BuiltinColumn::new("code", "Attribute"),
                     BuiltinColumn::new("from", "From"),
                     BuiltinColumn::new("to", "To"),
-                    BuiltinColumn::new("minutes", "Minutes"),
+                    BuiltinColumn::new("minutes", "Minutes").right(),
                 ],
             )?,
             attribute_columns: columns(
@@ -809,9 +809,7 @@ impl SchedulesPage {
         schedules_table.caption = "Schedules";
         schedules_table.framed = false;
         if total == 0 {
-            schedules_table.empty = Some(TableEmpty::Content(Html::text(
-                "No schedule recorded for this company yet.",
-            )));
+            schedules_table.empty = Some(TableEmpty::Content(Html::text("No schedules yet.")));
         }
 
         let mut machine_rows = Vec::with_capacity(machines.len());
@@ -834,14 +832,13 @@ impl SchedulesPage {
             self.machine_columns.flex_columns(),
             machine_rows,
         );
+        machines_table.phone_columns = vec!["machine", "name", "work_centre", "capacity"];
         machines_table.event = "machines_grid";
         machines_table.zoom = self.machine_columns.zoom;
         machines_table.caption = "Machines";
         machines_table.framed = false;
         if machines.is_empty() {
-            machines_table.empty = Some(TableEmpty::Content(Html::text(
-                "No machine yet. Factory publishes no machine event, so add your machines and their daily capacity here.",
-            )));
+            machines_table.empty = Some(TableEmpty::Content(Html::text("No machines yet.")));
         }
 
         let mut changeover_rows = Vec::with_capacity(changeovers.len());
@@ -886,6 +883,7 @@ impl SchedulesPage {
             self.changeover_columns.flex_columns(),
             changeover_rows,
         );
+        changeovers_table.phone_columns = vec!["code", "from", "to", "minutes"];
         changeovers_table.event = "changeovers_grid";
         changeovers_table.zoom = self.changeover_columns.zoom;
         changeovers_table.caption = "Changeover matrix";
@@ -910,6 +908,7 @@ impl SchedulesPage {
             self.attribute_columns.flex_columns(),
             attribute_rows,
         );
+        attributes_table.phone_columns = vec!["order", "item", "code", "value"];
         attributes_table.event = "attributes_grid";
         attributes_table.zoom = self.attribute_columns.zoom;
         attributes_table.caption = "Sequence attributes";
