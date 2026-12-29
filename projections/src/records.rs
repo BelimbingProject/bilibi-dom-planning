@@ -40,6 +40,7 @@ pub struct SupplyLine {
     pub description: String,
     pub unit: String,
     pub quantity: Decimal,
+    pub open: Decimal,
     pub status: String,
 }
 
@@ -111,7 +112,8 @@ impl SupplyLine {
         json!({"source": self.source, "source_number": self.source_number,
             "line_ref": self.line_ref, "item_ref": self.item_ref,
             "description": self.description, "unit": self.unit,
-            "quantity": self.quantity.normalize().to_string(), "status": self.status})
+            "quantity": self.quantity.normalize().to_string(), "open": self.open.normalize().to_string(),
+            "status": self.status})
     }
 }
 impl StockLine {
@@ -310,10 +312,15 @@ pub async fn item(
 
     let supply_rows = client
         .query(
-            "SELECT source, source_number, line_ref, item_ref, description, unit, quantity, status \
+            "SELECT source, source_number, line_ref, item_ref, description, unit, quantity, status, \
+                    CASE WHEN source='purchase_order' AND status IN ('approved','sent','partially_received') \
+                           THEN GREATEST(quantity - received_quantity, 0) \
+                         WHEN source='transfer_shipment' THEN quantity \
+                         WHEN source IN ('transfer_receipt','transfer_variance') THEN -quantity \
+                         ELSE 0 END \
              FROM planning_projections_supply \
              WHERE tenant_id=$1 AND company_id=$2 AND item_ref=$3 \
-             ORDER BY source, source_id DESC, line_ref",
+             ORDER BY event_id, id",
             &[&tenant, &company, &item_ref],
         )
         .await?
@@ -327,6 +334,7 @@ pub async fn item(
             unit: row.get(5),
             quantity: row.get(6),
             status: row.get(7),
+            open: row.get(8),
         })
         .collect();
 

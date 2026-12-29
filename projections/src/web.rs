@@ -10,7 +10,8 @@ use bilibi_ui::{
         LiveBody, LiveFuture, LiveInput, LiveRequest, LiveState, MountFuture, Page, PageBody,
         PageFuture, PageRequest,
     },
-    params, ListSpec, ListState, PageCounts, Pagination,
+    params, BuiltinColumn, Cell, FlexRow, FlexTable, ListColumns, ListSpec, ListState, PageCounts,
+    Pagination,
 };
 use serde_json::Value;
 use std::{
@@ -132,6 +133,7 @@ struct ItemPage {
     tenant: i64,
     company: i64,
     item_ref: String,
+    supply: ListColumns,
     state: ListState,
 }
 
@@ -146,6 +148,18 @@ impl ItemPage {
             tenant: scope.tenant(),
             company,
             item_ref,
+            supply: ListColumns::mount(
+                "planning-item-supply-lines",
+                vec![
+                    BuiltinColumn::new("source", "Source"),
+                    BuiltinColumn::new("number", "Number"),
+                    BuiltinColumn::new("line", "Line"),
+                    BuiltinColumn::new("quantity", "Quantity").right(),
+                    BuiltinColumn::new("open", "Open").right(),
+                    BuiltinColumn::new("unit", "Unit"),
+                ],
+            )
+            .map_err(|_| Error::Internal)?,
             state: list_state(query)?,
         })
     }
@@ -184,8 +198,44 @@ impl ItemPage {
                 u64::try_from(detail.stock_total).unwrap_or(0),
             );
         }
+        let rows = detail
+            .supply_lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let source = match line.source.as_str() {
+                    "transfer_shipment" => "Transfer shipped",
+                    "transfer_receipt" => "Transfer received",
+                    "transfer_variance" => "Transfer shortfall",
+                    "purchase_order" => "Purchase order",
+                    "goods_receipt" => "Goods receipt",
+                    other => other,
+                };
+                FlexRow::new(index.to_string())
+                    .cell("source", Cell::text(source))
+                    .cell("number", Cell::text(&line.source_number))
+                    .cell("line", Cell::text(&line.line_ref))
+                    .cell(
+                        "quantity",
+                        Cell::text(line.quantity.normalize().to_string()),
+                    )
+                    .cell("open", Cell::text(line.open.normalize().to_string()))
+                    .cell("unit", Cell::text(&line.unit))
+            })
+            .collect();
+        let mut supply = FlexTable::new(
+            "planning-item-supply-lines",
+            self.supply.flex_columns(),
+            rows,
+        )
+        .phone_table();
+        self.supply.apply_to(&mut supply);
+        supply.event = "supply_grid";
+        supply.caption = "Supply";
+        supply.framed = false;
         let view = ItemView::of(
             &detail,
+            supply.render().map_err(|_| Error::Internal)?,
             pagination("planning-item-stock-pagination", counts)?,
         );
         view.render().map_err(|_| Error::Internal)
@@ -216,6 +266,12 @@ impl LiveState<Scope, Error> for ItemPage {
             match request.input {
                 LiveInput::Refresh => {}
                 LiveInput::Params(values) => self.state = list_state(values)?,
+                LiveInput::Event(value) if value["type"] == "supply_grid" => {
+                    let _ = self.supply.handle(
+                        &params::string_values_checked(value, params::FIELD_LIMIT)
+                            .map_err(Error::refused)?,
+                    );
+                }
                 LiveInput::Event(value) => pager_event(&mut self.state, value)?,
             }
             let html = self.body(request.db, request.scope).await?;
@@ -417,7 +473,7 @@ struct ItemView {
     supply: String,
     on_hand: String,
     demand_lines: Vec<DemandRow>,
-    supply_lines: Vec<SupplyRow>,
+    supply_table: String,
     stock_lines: Vec<StockRow>,
     stock_total: usize,
     bom_lines: Vec<BomRow>,
@@ -436,7 +492,7 @@ impl ItemView {
             supply: String::new(),
             on_hand: String::new(),
             demand_lines: Vec::new(),
-            supply_lines: Vec::new(),
+            supply_table: String::new(),
             stock_lines: Vec::new(),
             stock_total: 0,
             bom_lines: Vec::new(),
@@ -445,7 +501,7 @@ impl ItemView {
         }
     }
 
-    fn of(detail: &ItemDetail, pagination: String) -> Self {
+    fn of(detail: &ItemDetail, supply_table: String, pagination: String) -> Self {
         Self {
             no_company: false,
             item_ref: detail.summary.item_ref.clone(),
@@ -468,18 +524,7 @@ impl ItemView {
                     status: line.status.clone(),
                 })
                 .collect(),
-            supply_lines: detail
-                .supply_lines
-                .iter()
-                .map(|line| SupplyRow {
-                    source: line.source.clone(),
-                    number: line.source_number.clone(),
-                    line: line.line_ref.clone(),
-                    quantity: line.quantity.normalize().to_string(),
-                    unit: line.unit.clone(),
-                    status: line.status.clone(),
-                })
-                .collect(),
+            supply_table,
             stock_lines: detail
                 .stock_lines
                 .iter()
@@ -527,14 +572,6 @@ struct DemandRow {
     delivered: String,
     returned: String,
     open: String,
-    status: String,
-}
-struct SupplyRow {
-    source: String,
-    number: String,
-    line: String,
-    quantity: String,
-    unit: String,
     status: String,
 }
 struct StockRow {
