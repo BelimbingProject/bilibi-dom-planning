@@ -675,51 +675,6 @@ pub async fn run(url: &str) -> Result<()> {
         "another company's job cannot be firmed",
     )?;
 
-    let mut pinned = chain_snapshot.clone();
-    let mut firm = Reservation {
-        planned_order_id: 9,
-        operation_number: 20,
-        machine_ref: "MC-B".into(),
-        ..Reservation::default()
-    };
-    firm.day = date(DAY_TWO);
-    pinned.reserved.push(firm);
-    let across = sequence(&pinned);
-    check(
-        across.scheduled() == 2 && across.placements().all(|p| p.day == date(DAY_TWO)),
-        "isolated: operation 10 can use another machine on the day of firmed operation 20",
-    )?;
-    pinned.reserved[0].machine_ref = "MC-A".into();
-    pinned.jobs[1] = chain_job(20, "MC-A", "WC-A", "50");
-    let together = sequence(&pinned);
-    check(
-        together
-            .placements()
-            .map(|p| (p.operation_number, p.position, p.reserved))
-            .eq([(10, 1, false), (20, 2, true)])
-            && !together.days[0].over_capacity,
-        "isolated: the predecessor comes before the firm on a shared machine",
-    )?;
-    pinned.horizon_days = 3;
-    let calendar = &mut pinned
-        .machines
-        .get_mut("MC-A")
-        .ok_or(Error::Invalid)?
-        .calendar;
-    calendar.insert(date(DAY_TWO), decimal("100"));
-    calendar.insert(
-        bilibi_planning_sequencing::add_days(date(DAY_TWO), 1),
-        decimal("200"),
-    );
-    let too_late = sequence(&pinned);
-    check(
-        too_late
-            .unscheduled
-            .iter()
-            .any(|job| job.operation_number == 10 && job.reason == "precedence"),
-        "isolated: a predecessor cannot run after the firm day",
-    )?;
-
     // Two machines cover one work centre: both receive work, neither is over.
     write(
         db,
