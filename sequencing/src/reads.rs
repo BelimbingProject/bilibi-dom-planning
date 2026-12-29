@@ -404,11 +404,12 @@ pub async fn mrp_runs(
         .collect())
 }
 
-/// Planned orders a sequence attribute can be set on: the latest MRP run's.
+/// Planned batch orders in the selected run, defaulting to the latest.
 pub async fn planned_orders(
     client: &(impl GenericClient + Sync),
     tenant: i64,
     company: i64,
+    run_id: Option<i64>,
     limit: i64,
 ) -> Result<Vec<PlannedOrderRow>> {
     Ok(client
@@ -416,10 +417,10 @@ pub async fn planned_orders(
             "SELECT id, order_number, item_ref FROM planning_mrp_planned_orders \
              WHERE tenant_id=$1 AND company_id=$2 AND status='planned' \
                AND order_kind='batch' \
-               AND run_id=(SELECT max(id) FROM planning_mrp_runs \
-                           WHERE tenant_id=$1 AND company_id=$2) \
+               AND run_id=coalesce($4, (SELECT max(id) FROM planning_mrp_runs \
+                           WHERE tenant_id=$1 AND company_id=$2)) \
              ORDER BY id LIMIT $3",
-            &[&tenant, &company, &limit],
+            &[&tenant, &company, &limit, &run_id],
         )
         .await?
         .into_iter()

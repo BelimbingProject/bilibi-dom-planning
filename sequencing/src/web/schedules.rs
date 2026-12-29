@@ -2,7 +2,7 @@
 //! machines, their calendar, sequence attributes and the changeover matrix.
 use super::{
     columns, decimal, flash_map, form_values, integer, item_id, pager, payload, permits, render,
-    state_of, text, Pages, SCHEDULES_DESCRIPTION, SCHEDULES_SPEC,
+    state_of, text, Pages, SCHEDULES_SPEC,
 };
 use crate::{
     authorize, operations, quantity,
@@ -123,10 +123,10 @@ impl SchedulesPage {
                     BuiltinColumn::new("number", "Schedule"),
                     BuiltinColumn::new("run", "MRP run"),
                     BuiltinColumn::new("as_of", "As of"),
-                    BuiltinColumn::new("horizon", "Horizon (days)"),
-                    BuiltinColumn::new("jobs", "Jobs"),
-                    BuiltinColumn::new("unscheduled", "Unscheduled"),
-                    BuiltinColumn::new("changeover", "Changeover (min)"),
+                    BuiltinColumn::new("horizon", "Horizon (days)").right(),
+                    BuiltinColumn::new("jobs", "Jobs").right(),
+                    BuiltinColumn::new("unscheduled", "Unscheduled").right(),
+                    BuiltinColumn::new("changeover", "Changeover (min)").right(),
                     BuiltinColumn::new("created", "Created"),
                 ],
             )?,
@@ -136,7 +136,7 @@ impl SchedulesPage {
                     BuiltinColumn::new("machine", "Machine"),
                     BuiltinColumn::new("name", "Name"),
                     BuiltinColumn::new("work_centre", "Work centre"),
-                    BuiltinColumn::new("capacity", "Minutes/day"),
+                    BuiltinColumn::new("capacity", "Minutes/day").right(),
                 ],
             )?,
             changeover_columns: columns(
@@ -145,7 +145,7 @@ impl SchedulesPage {
                     BuiltinColumn::new("code", "Attribute"),
                     BuiltinColumn::new("from", "From"),
                     BuiltinColumn::new("to", "To"),
-                    BuiltinColumn::new("minutes", "Minutes"),
+                    BuiltinColumn::new("minutes", "Minutes").right(),
                 ],
             )?,
             attribute_columns: columns(
@@ -240,14 +240,21 @@ impl SchedulesPage {
                     self.flash = None;
                 }
             }
-            "schedule" => {
+            "schedule_draft" | "schedule" => {
                 let values = form_values(value, "schedule")?;
+                if self.schedule.mrp_run_id != text(&values, "mrp_run_id") {
+                    self.attribute.planned_order_id.clear();
+                    self.attribute.errors.clear();
+                }
                 self.schedule = ScheduleDraft {
                     mrp_run_id: text(&values, "mrp_run_id"),
                     as_of: text(&values, "as_of"),
                     horizon_days: text(&values, "horizon_days"),
                     errors: BTreeMap::new(),
                 };
+                if get("type") == Some("schedule_draft") {
+                    return Ok(());
+                }
                 let input = json!({
                     "company_id": self.company,
                     "mrp_run_id": self.schedule.mrp_run_id.parse::<i64>().map_err(|_| Error::Invalid)?,
@@ -266,7 +273,6 @@ impl SchedulesPage {
                 {
                     Ok(value) => {
                         let answer = payload(&value);
-                        self.schedule = ScheduleDraft::default();
                         self.flash = Some((
                             StatusKind::Success,
                             format!(
@@ -505,7 +511,12 @@ impl SchedulesPage {
     fn machine_choices(machines: &[MachineRow]) -> Vec<Choice> {
         machines
             .iter()
-            .map(|machine| Choice::new(&machine.machine_ref, &machine.machine_ref))
+            .map(|machine| {
+                Choice::new(
+                    format!("{} · {}", machine.machine_ref, machine.name),
+                    &machine.machine_ref,
+                )
+            })
             .collect()
     }
 
@@ -522,8 +533,15 @@ impl SchedulesPage {
                         .map(|run| {
                             Choice::new(
                                 format!(
-                                    "{} · {} orders · {}",
-                                    run.run_number, run.planned_orders, run.as_of
+                                    "{} · {} {} · {}",
+                                    run.run_number,
+                                    run.planned_orders,
+                                    if run.planned_orders == 1 {
+                                        "order"
+                                    } else {
+                                        "orders"
+                                    },
+                                    run.as_of
                                 ),
                                 run.id.to_string(),
                             )
@@ -544,7 +562,6 @@ impl SchedulesPage {
                 .id("sequencing-horizon")
                 .label("Horizon (days)")
                 .value(self.schedule.horizon_days.clone())
-                .hint("A job with no room in this horizon is reported unscheduled, never dropped.")
                 .errors(errors("horizon_days"))
                 .required(),
         ]
@@ -557,7 +574,7 @@ impl SchedulesPage {
                 .id("sequencing-machine-ref")
                 .label("Machine")
                 .value(self.machine.machine_ref.clone())
-                .hint("Its own code, for example MC-01. Saving an existing code updates it.")
+                .hint("Use an existing code to update a machine.")
                 .errors(errors("machine_ref"))
                 .required(),
             Field::in_form("machine", "name")
@@ -567,13 +584,12 @@ impl SchedulesPage {
             Field::in_form("machine", "work_centre_ref")
                 .id("sequencing-machine-work-centre")
                 .label("Work centre")
-                .value(self.machine.work_centre_ref.clone())
-                .hint("Routing operations with this work centre run on this machine."),
+                .value(self.machine.work_centre_ref.clone()),
             Field::in_form("machine", "minutes_per_day")
                 .id("sequencing-machine-minutes")
                 .label("Minutes per day")
                 .value(self.machine.minutes_per_day.clone())
-                .hint("Default capacity; a calendar day overrides it. Empty is 0."),
+                .hint("Leave blank for zero minutes."),
         ]
     }
 
@@ -600,7 +616,6 @@ impl SchedulesPage {
                 .id("sequencing-calendar-minutes")
                 .label("Minutes")
                 .value(self.calendar.available_minutes.clone())
-                .hint("0 closes the day.")
                 .errors(errors("available_minutes"))
                 .required(),
         ]
@@ -613,7 +628,6 @@ impl SchedulesPage {
                 .id("sequencing-changeover-code")
                 .label("Attribute")
                 .value(self.changeover.attribute_code.clone())
-                .hint("For example colour.")
                 .errors(errors("attribute_code"))
                 .required(),
             Field::in_form("changeover", "from_value")
@@ -632,7 +646,7 @@ impl SchedulesPage {
                 .id("sequencing-changeover-minutes")
                 .label("Minutes")
                 .value(self.changeover.minutes.clone())
-                .hint("Empty is 0."),
+                .hint("Leave blank for zero minutes."),
         ]
     }
 
@@ -662,7 +676,6 @@ impl SchedulesPage {
                 .id("sequencing-attribute-code")
                 .label("Attribute")
                 .value(self.attribute.attribute_code.clone())
-                .hint("For example colour.")
                 .errors(errors("attribute_code"))
                 .required(),
             Field::in_form("attribute", "attribute_value")
@@ -703,7 +716,26 @@ impl SchedulesPage {
         let changeovers = reads::changeovers(&**client, self.tenant, self.company).await?;
         let attributes = reads::attributes(&**client, self.tenant, self.company).await?;
         let runs = reads::mrp_runs(&**client, self.tenant, self.company, 100).await?;
-        let orders = reads::planned_orders(&**client, self.tenant, self.company, 100).await?;
+        if self.schedule.mrp_run_id.is_empty() {
+            if let Some(run) = runs.first() {
+                self.schedule.mrp_run_id = run.id.to_string();
+            }
+        }
+        let selected = runs
+            .iter()
+            .find(|run| run.id.to_string() == self.schedule.mrp_run_id);
+        let orders = if let Some(run) = selected {
+            reads::planned_orders(
+                &**client,
+                self.tenant,
+                self.company,
+                Some(run.id),
+                crate::MAX_LIMIT,
+            )
+            .await?
+        } else {
+            Vec::new()
+        };
         if self.rows_changed {
             self.columns.load(&schedules, |s| s.schedule_number.clone());
         }
@@ -777,9 +809,7 @@ impl SchedulesPage {
         schedules_table.caption = "Schedules";
         schedules_table.framed = false;
         if total == 0 {
-            schedules_table.empty = Some(TableEmpty::Content(Html::text(
-                "No schedule recorded for this company yet.",
-            )));
+            schedules_table.empty = Some(TableEmpty::Content(Html::text("No schedules yet.")));
         }
 
         let mut machine_rows = Vec::with_capacity(machines.len());
@@ -802,14 +832,13 @@ impl SchedulesPage {
             self.machine_columns.flex_columns(),
             machine_rows,
         );
+        machines_table.phone_columns = vec!["machine", "name", "work_centre", "capacity"];
         machines_table.event = "machines_grid";
         machines_table.zoom = self.machine_columns.zoom;
         machines_table.caption = "Machines";
         machines_table.framed = false;
         if machines.is_empty() {
-            machines_table.empty = Some(TableEmpty::Content(Html::text(
-                "No machine yet. Factory publishes no machine event, so add your machines and their daily capacity here.",
-            )));
+            machines_table.empty = Some(TableEmpty::Content(Html::text("No machines yet.")));
         }
 
         let mut changeover_rows = Vec::with_capacity(changeovers.len());
@@ -854,15 +883,14 @@ impl SchedulesPage {
             self.changeover_columns.flex_columns(),
             changeover_rows,
         );
+        changeovers_table.phone_columns = vec!["code", "from", "to", "minutes"];
         changeovers_table.event = "changeovers_grid";
         changeovers_table.zoom = self.changeover_columns.zoom;
         changeovers_table.caption = "Changeover matrix";
         changeovers_table.framed = false;
         changeovers_table.actions = self.may_run;
         if changeovers.is_empty() {
-            changeovers_table.empty = Some(TableEmpty::Content(Html::text(
-                "No changeover set: every attribute change costs nothing.",
-            )));
+            changeovers_table.empty = Some(TableEmpty::Content(Html::text("No changeovers yet.")));
         }
 
         let mut attribute_rows = Vec::with_capacity(attributes.len());
@@ -880,21 +908,20 @@ impl SchedulesPage {
             self.attribute_columns.flex_columns(),
             attribute_rows,
         );
+        attributes_table.phone_columns = vec!["order", "item", "code", "value"];
         attributes_table.event = "attributes_grid";
         attributes_table.zoom = self.attribute_columns.zoom;
         attributes_table.caption = "Sequence attributes";
         attributes_table.framed = false;
         if attributes.is_empty() {
             attributes_table.empty = Some(TableEmpty::Content(Html::text(
-                "No sequence attribute yet: changeover sequencing treats every job alike.",
+                "No sequence attributes yet.",
             )));
         }
 
         let mut calendar_html = Html::EMPTY;
         if calendar.is_empty() {
-            calendar_html.push(&Html::text(
-                "No calendar day set: every machine runs its default capacity every day.",
-            ));
+            calendar_html.push(&Html::text("No daily overrides."));
         } else {
             for day in &calendar {
                 calendar_html.push(&Html::text(&format!(
@@ -908,7 +935,6 @@ impl SchedulesPage {
 
         let header = render(&Header {
             title: Html::text("Machine sequencing"),
-            subtitle: SCHEDULES_DESCRIPTION,
             ..Header::default()
         })?;
         let sequence_form = if self.may_run && !runs.is_empty() {
@@ -924,7 +950,8 @@ impl SchedulesPage {
             String::new()
         };
         let no_runs_note = if runs.is_empty() {
-            "<p class=\"text-sm text-ink-muted\">No MRP run is recorded yet. Run MRP first: its planned orders are what sequencing places.</p>".to_string()
+            "<p class=\"text-sm text-ink-muted\">Record an MRP run to schedule its orders.</p>"
+                .to_string()
         } else {
             String::new()
         };
@@ -935,7 +962,7 @@ impl SchedulesPage {
                 &self.machine_fields(),
                 "Save machine",
                 "Saving…",
-                false,
+                true,
             )?
         } else {
             String::new()
@@ -959,12 +986,14 @@ impl SchedulesPage {
                 &self.changeover_fields(),
                 "Save changeover",
                 "Saving…",
-                false,
+                true,
             )?
         } else {
             String::new()
         };
-        let attribute_form = if self.may_run && !orders.is_empty() {
+        let attribute_form = if self.may_run && orders.is_empty() && selected.is_some() {
+            Html::text("This run has no planned batch orders.").to_string()
+        } else if self.may_run && !orders.is_empty() {
             render_form(
                 "sequencing-attribute-form",
                 "attribute",
@@ -1032,11 +1061,33 @@ fn render_form(
 ) -> Result<String> {
     let fields = fields
         .iter()
-        .map(|field| render(field).map(|html| html.to_string()))
+        .map(|field| {
+            let html = if field.kind.is_select() {
+                render(&bilibi_ui::Combobox {
+                    id: field.id.clone(),
+                    name: field.name.clone(),
+                    label: field.label.clone(),
+                    value: field.value.clone(),
+                    options: field.options.clone(),
+                    errors: field.errors.clone(),
+                    placeholder: field.prompt.clone(),
+                    attrs: field.attrs.clone(),
+                    ..bilibi_ui::Combobox::default()
+                })?
+            } else {
+                render(field)?
+            };
+            Ok(html.to_string())
+        })
         .collect::<Result<Vec<_>>>()?;
     Ok(render(&FormView {
         id,
-        event,
+        event: if event == "schedule" {
+            "schedule_draft"
+        } else {
+            event
+        },
+        submit_event: if event == "schedule" { "schedule" } else { "" },
         fields,
         submit,
         working,
@@ -1050,6 +1101,7 @@ fn render_form(
 struct FormView<'a> {
     id: &'a str,
     event: &'a str,
+    submit_event: &'a str,
     fields: Vec<String>,
     submit: &'a str,
     working: &'a str,
