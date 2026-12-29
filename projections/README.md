@@ -102,11 +102,11 @@ Planning lists these instead of reaching into another Domain:
    `planning_projections_routing` stay empty. A `factory/product_definition.formula_published`
    and `.routing_published` event (with the product, lines and revision) would
    fill them.
-2. **Purchase and receipt lines need item references.** Planning uses the
-   optional `external_item_ref` on each line. Supply Chain currently omits it,
-   so those events remain unassigned. Descriptions never identify an item.
-   Only the order's outstanding quantity counts as supply. A separate receipt
-   does not reduce it a second time.
+2. **Some supply lines have no item reference.** Purchasing publishes
+   `external_item_ref` on each order line. Older events, orders with no
+   reference and receiving events without one stay unassigned. Planning
+   never matches descriptions. Only the order's outstanding quantity counts
+   as supply. A separate receipt does not reduce it a second time.
 3. **Factory stock events are valued postings, not every movement.** A movement
    with zero cost records no event, so the Factory part of on hand is valued
    stock, not the physical count; received transfers are physical. A

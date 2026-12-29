@@ -19,8 +19,8 @@ Only Planning's tables, in one company:
 | Item policy | `planning_mrp_policies`, or the run's defaults when an item has no row |
 
 Only purchase lines with an item reference can reduce demand for that item.
-Supply Chain currently omits the reference from its events, so those orders
-appear in unassigned supply and do not reduce the planned quantity.
+Lines without a reference stay in unassigned supply. Planning nets the
+open balance by item across the run, without filtering by delivery date.
 
 The BOM is taken through the engine's `Snapshot`: the module owns the input
 shape, and `inputs::load` fills it from the projection tables. Factory publishes
