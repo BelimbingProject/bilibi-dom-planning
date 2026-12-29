@@ -76,6 +76,7 @@ inventory::submit! {
             On { event: "supply_chain/receiving.receipt_reversed", versions: &[1] },
             On { event: "supply_chain/warehouse.shipment_shipped", versions: &[1] },
             On { event: "supply_chain/warehouse.receipt_received", versions: &[1] },
+            On { event: "supply_chain/warehouse.order_closed", versions: &[1] },
             On { event: "factory/inventory.cost_posted", versions: &[1] },
             On { event: "factory/inventory.cost_reversed", versions: &[1] },
         ],

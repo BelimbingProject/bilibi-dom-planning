@@ -158,6 +158,18 @@ pub(crate) async fn apply(
             )
             .await
         }
+        "supply_chain/warehouse.order_closed" => {
+            transfer(
+                sql,
+                tenant,
+                company,
+                event.id,
+                "transfer_variance",
+                "closed",
+                event.payload,
+            )
+            .await
+        }
         "factory/inventory.cost_posted" | "factory/inventory.cost_reversed" => {
             stock_movement(sql, tenant, company, event.id, event.payload).await
         }
@@ -461,24 +473,38 @@ async fn transfer(
     status: &str,
     payload: &Value,
 ) -> Result<Vec<Change>> {
+    let (document, line, id_field, quantity_field) = if source == "transfer_variance" {
+        // Close has one part per short shipment line, or null for a full receipt.
+        let variance = payload.get("variance_line").ok_or(Error::Invalid)?;
+        if variance.is_null() {
+            return Ok(Vec::new());
+        }
+        (variance, variance, "shipment_line_id", "variance_quantity")
+    } else {
+        (
+            payload,
+            payload.get("line").ok_or(Error::Invalid)?,
+            "id",
+            "quantity",
+        )
+    };
     let source_id = positive(
-        payload
+        document
             .get("shipment_id")
-            .or_else(|| payload.get("receipt_id")),
+            .or_else(|| document.get("receipt_id")),
         "id",
     )?;
     let source_number = text(
-        payload
+        document
             .get("shipment_number")
-            .or_else(|| payload.get("receipt_number")),
+            .or_else(|| document.get("receipt_number")),
         64,
     )?;
-    let line = payload.get("line").ok_or(Error::Invalid)?;
-    let line_id = positive(line.get("id"), "line.id")?;
+    let line_id = positive(line.get(id_field), id_field)?;
     let item_ref = text(line.get("item_ref"), 100)?;
     let description = text(line.get("description"), 500)?;
     let unit = text(line.get("unit"), 32)?;
-    let quantity = decimal(line.get("quantity"), "quantity")?;
+    let quantity = decimal(line.get(quantity_field), quantity_field)?;
     if quantity <= Decimal::ZERO {
         return Err(Error::Invalid);
     }

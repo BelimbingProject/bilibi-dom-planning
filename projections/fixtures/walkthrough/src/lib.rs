@@ -141,7 +141,7 @@ async fn counts(
                        WHEN source='purchase_order' AND status IN ('approved','sent','partially_received') \
                          THEN GREATEST(quantity - received_quantity, 0) \
                        WHEN source='transfer_shipment' THEN quantity \
-                       WHEN source='transfer_receipt' THEN -quantity \
+                       WHEN source IN ('transfer_receipt','transfer_variance') THEN -quantity \
                        ELSE 0 END),0))::text FROM planning_projections_supply WHERE tenant_id=$1)",
             &[&TENANT],
         )
@@ -711,6 +711,35 @@ pub async fn run(url: &str) -> Result<()> {
                     "unit":"pcs","lot_code":null,"quantity":"4"}}),
         )
         .await?;
+        enqueue_event(
+            db,
+            &boundary,
+            &queue,
+            &checking,
+            "supply_chain/warehouse",
+            "supply_chain/warehouse.receipt_received",
+            "transfer_order:6001",
+            "receipt:6005:line:1",
+            json!({"company_id":COMPANY,"transfer_order_id":6001,"receipt_id":6005,
+                "receipt_number":6005,"destination_location_code":"SHOP",
+                "line":{"id":6006,"shipment_id":6002,"shipment_line_id":6003,
+                    "item_ref":ITEM,"description":"Widget A","unit":"pcs","quantity":"1"}}),
+        )
+        .await?;
+        enqueue_event(
+            db,
+            &boundary,
+            &queue,
+            &checking,
+            "supply_chain/warehouse",
+            "supply_chain/warehouse.order_closed",
+            "transfer_order:6001",
+            "close:6001:part:1",
+            json!({"company_id":COMPANY,"transfer_order_id":6001,"part_index":1,"part_count":1,
+                "variance_line":{"shipment_id":6002,"shipment_number":6002,"shipment_line_id":6003,
+                    "item_ref":ITEM,"description":"Widget A","unit":"pcs","variance_quantity":"3"}}),
+        )
+        .await?;
     }
 
     // Factory values stock through its cost ledger. The composite walkthrough
@@ -737,11 +766,24 @@ pub async fn run(url: &str) -> Result<()> {
     )
     .await?;
 
-    let expected_stock = if has_warehouse { "11" } else { "7" };
+    let expected_stock = if has_warehouse { "11" } else { "8" };
     run_until(&pool, &services, async {
         for _ in 0..400 {
             let (_, demand, stock, fulfilment, _) = counts(&checking).await?;
-            if demand == "9" && stock == expected_stock && fulfilment == "7" {
+            if demand == "9"
+                && stock == expected_stock
+                && fulfilment == "7"
+                && (has_warehouse
+                    || checking
+                        .query_opt(
+                            "SELECT 1 FROM planning_projections_supply \
+                             WHERE tenant_id=$1 AND company_id=$2 AND source='transfer_variance' \
+                               AND source_id=6002 AND line_ref='6003' AND item_ref=$3 AND quantity=3",
+                            &[&TENANT, &COMPANY, &ITEM],
+                        )
+                        .await?
+                        .is_some())
+            {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -833,10 +875,9 @@ pub async fn run(url: &str) -> Result<()> {
         .iter()
         .find(|item| item["item_ref"].as_str() == Some(ITEM))
         .ok_or(Error::NotFound)?;
-    let expected_supply = if has_warehouse { "0" } else { "4" };
     check(
-        widget["supply_quantity"].as_str() == Some(expected_supply),
-        "a received transfer leaves no supply behind",
+        widget["supply_quantity"].as_str() == Some("0"),
+        "a full receipt or a partial receipt with the shortfall closed leaves no open supply",
     )?;
     check(
         widget["on_hand_quantity"].as_str() == Some(expected_stock),
@@ -942,7 +983,7 @@ pub async fn run(url: &str) -> Result<()> {
         "every delivered event landed once in the inbox",
     )?;
     check(
-        stock_before == if has_warehouse { "11" } else { "7" },
+        stock_before == expected_stock,
         "the stock ledger sums the valued movement and the received transfer",
     )?;
     check(

@@ -13,7 +13,7 @@ Only Planning's tables, in one company:
 | Fact | From |
 | --- | --- |
 | Open sales demand | `planning_projections_demand` minus `planning_projections_fulfilment`, confirmed lines |
-| Open supply | `planning_projections_supply`: approved/sent/partially received purchase orders, transfer shipments less transfer receipts |
+| Open supply | `planning_projections_supply`: item-linked approved/sent/partially received purchase orders, transfer shipments less receipts and shortfalls recorded at close |
 | On hand | the sum of `planning_projections_stock` per item |
 | BOM | the Planning BOM input, `planning_projections_bom` today |
 | Item policy | `planning_mrp_policies`, or the run's defaults when an item has no row |
