@@ -216,11 +216,16 @@ impl ItemPage {
             .iter()
             .enumerate()
             .map(|(index, line)| {
+                let purchase;
                 let source = match line.source.as_str() {
                     "transfer_shipment" => "Transfer shipped",
                     "transfer_receipt" => "Transfer received",
                     "transfer_variance" => "Transfer shortfall",
-                    "purchase_order" => "Purchase order",
+                    "purchase_order" => {
+                        purchase = format!("Purchase order ({})", line.status.replace('_', " "));
+                        &purchase
+                    }
+                    "goods_receipt" if line.status == "reversed" => "Receipt reversed",
                     "goods_receipt" => "Goods receipt",
                     other => other,
                 };
