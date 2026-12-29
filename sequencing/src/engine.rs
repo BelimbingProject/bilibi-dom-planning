@@ -80,6 +80,8 @@ pub struct Reservation {
     pub operation_number: i32,
     pub machine_ref: String,
     pub day: Date,
+    pub minutes: Decimal,
+    pub attributes: Attributes,
 }
 
 /// Everything one run reads: Planning's own machines, jobs, reservations and
@@ -347,7 +349,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
         return sequence;
     }
 
-    let reserved: BTreeMap<(i64, i32), &Reservation> = snapshot
+    let mut reserved: BTreeMap<(i64, i32), &Reservation> = snapshot
         .reserved
         .iter()
         .map(|reservation| {
@@ -366,7 +368,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
         operations.sort_by_key(|job| job.operation_number);
     }
 
-    let mut pinned: BTreeMap<String, BTreeMap<Date, Vec<&Job>>> = BTreeMap::new();
+    let mut pinned: BTreeMap<String, BTreeMap<Date, Vec<Job>>> = BTreeMap::new();
     let mut remaining: Vec<&Job> = Vec::new();
     let mut placed: BTreeMap<(i64, i32), Date> = BTreeMap::new();
     let mut deadlines: BTreeMap<(i64, i32), Date> = BTreeMap::new();
@@ -378,6 +380,31 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
                 "job_limit",
                 format!("Only the first {MAX_JOBS} jobs are sequenced in one run."),
             ));
+            continue;
+        }
+        if let Some(reservation) = reserved.remove(&job_key(job)) {
+            if days.contains(&reservation.day)
+                && snapshot.machines.contains_key(&reservation.machine_ref)
+            {
+                pinned
+                    .entry(reservation.machine_ref.clone())
+                    .or_default()
+                    .entry(reservation.day)
+                    .or_default()
+                    .push(Job {
+                        minutes: reservation.minutes,
+                        ..job.clone()
+                    });
+            } else {
+                sequence.unscheduled.push(unscheduled(
+                    job,
+                    "firmed_elsewhere",
+                    format!(
+                        "Firmed on {} for {}, outside this schedule's horizon or machines.",
+                        reservation.machine_ref, reservation.day
+                    ),
+                ));
+            }
             continue;
         }
         if !job.reason.is_empty() {
@@ -402,28 +429,6 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
             ));
             continue;
         }
-        if let Some(reservation) = reserved.get(&job_key(job)) {
-            if days.contains(&reservation.day)
-                && snapshot.machines.contains_key(&reservation.machine_ref)
-            {
-                pinned
-                    .entry(reservation.machine_ref.clone())
-                    .or_default()
-                    .entry(reservation.day)
-                    .or_default()
-                    .push(job);
-            } else {
-                sequence.unscheduled.push(unscheduled(
-                    job,
-                    "firmed_elsewhere",
-                    format!(
-                        "Firmed on {} for {}, outside this schedule's horizon or machines.",
-                        reservation.machine_ref, reservation.day
-                    ),
-                ));
-            }
-            continue;
-        }
         if matching_machines(&snapshot.machines, job).is_empty() {
             sequence.unscheduled.push(unscheduled(
                 job,
@@ -433,6 +438,16 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
             continue;
         }
         remaining.push(job);
+    }
+
+    // Reservations without a job in this run still use capacity. Keep them on
+    // their original schedule: saving a reserved placement transfers its firm.
+    let mut other_work: BTreeMap<Date, Vec<&Reservation>> = BTreeMap::new();
+    for reservation in reserved.into_values() {
+        other_work
+            .entry(reservation.day)
+            .or_default()
+            .push(reservation);
     }
 
     for day in &days {
@@ -450,22 +465,23 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
             })
             .collect();
 
-        for (machine_ref, by_day) in &pinned {
+        for reservation in other_work.remove(day).unwrap_or_default() {
+            if let Some(state) = states.get_mut(&reservation.machine_ref) {
+                state.reserve(
+                    reservation.minutes,
+                    &reservation.attributes,
+                    &snapshot.changeovers,
+                );
+            }
+        }
+        for (machine_ref, by_day) in &mut pinned {
             let Some(state) = states.get_mut(machine_ref) else {
                 continue;
             };
-            let mut jobs = by_day.get(day).cloned().unwrap_or_default();
-            jobs.sort_by(|a, b| priority(a, b));
+            let mut jobs = by_day.remove(day).unwrap_or_default();
+            jobs.sort_by(priority);
             for job in jobs {
-                let setup = match &state.last {
-                    Some(attributes) => {
-                        changeover(&snapshot.changeovers, attributes, &job.attributes)
-                    }
-                    None => Decimal::ZERO,
-                };
-                state.minutes += job.minutes;
-                state.setup_total += setup;
-                state.last = Some(job.attributes.clone());
+                let setup = state.reserve(job.minutes, &job.attributes, &snapshot.changeovers);
                 let position = i32::try_from(state.placements.len() + 1).unwrap_or(i32::MAX);
                 state.placements.push(Placement {
                     planned_order_id: job.planned_order_id,
@@ -480,7 +496,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
                     attributes: job.attributes.clone(),
                     reserved: true,
                 });
-                placed.insert(job_key(job), *day);
+                placed.insert(job_key(&job), *day);
                 if let Some(operations) = chain.get(&job.planned_order_id) {
                     for earlier in operations
                         .iter()
@@ -614,7 +630,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
         }
 
         for (machine_ref, state) in states {
-            if state.placements.is_empty() {
+            if state.minutes.is_zero() {
                 continue;
             }
             sequence.changeover_minutes += state.setup_total;
@@ -694,6 +710,23 @@ struct DayState {
     last: Option<Attributes>,
 }
 
+impl DayState {
+    fn reserve(
+        &mut self,
+        minutes: Decimal,
+        attributes: &Attributes,
+        changeovers: &Changeovers,
+    ) -> Decimal {
+        let setup = self.last.as_ref().map_or(Decimal::ZERO, |last| {
+            changeover(changeovers, last, attributes)
+        });
+        self.minutes += minutes;
+        self.setup_total += setup;
+        self.last = Some(attributes.clone());
+        setup
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum JobGroup {
     WorkCentre(String),
@@ -737,3 +770,6 @@ fn earlier_unplaced(
         .find(|earlier| !placed.contains_key(&job_key(earlier)))
         .map(|earlier| earlier.operation_number)
 }
+
+#[cfg(test)]
+mod reservations;

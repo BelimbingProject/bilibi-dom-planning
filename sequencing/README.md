@@ -29,7 +29,10 @@ no minutes is `no_minutes`. None is ever given a silent zero.
    new horizon keeps them and runs first on that machine and day. One whose day
    is outside the horizon (or whose machine is gone) is reported unscheduled as
    `firmed_elsewhere` with its machine and day; it is never sequenced again and
-   its reservation is not released.
+   its reservation is not released. Firmed jobs from other runs and jobs whose
+   MRP orders have been firmed use their stored minutes on the original machine
+   and day. They stay on their own schedules. Cancelling an order releases its
+   capacity.
 2. **Place day by day.** Days run in order and, within a day, each work centre's
    ready jobs are placed. A work centre may be covered by several machines: each
    job goes to the least-loaded matching machine that has room, ties going to the
