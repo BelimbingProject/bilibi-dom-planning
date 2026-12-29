@@ -74,7 +74,7 @@ pub struct Job {
 }
 
 /// A firmed job's capacity reservation: this machine, this day.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Reservation {
     pub planned_order_id: i64,
     pub operation_number: i32,
@@ -328,6 +328,9 @@ fn greedy(
     placed
 }
 
+#[cfg(test)]
+mod precedence;
+
 /// Places every job on a machine and day within the calendar capacity, then
 /// orders each day to minimise changeover.
 pub fn sequence(snapshot: &Snapshot) -> Sequence {
@@ -506,7 +509,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
                 }
                 if deadlines
                     .get(&job_key(job))
-                    .is_some_and(|deadline| day >= deadline)
+                    .is_some_and(|deadline| day > deadline)
                 {
                     continue;
                 }
@@ -542,14 +545,16 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
                 let mut assigned: BTreeMap<String, Vec<&Job>> = BTreeMap::new();
                 for job in jobs {
                     let mut choice: Option<String> = None;
+                    let due_today = deadlines.get(&job_key(job)) == Some(day);
                     for machine_ref in &machine_refs {
                         let state = &states[machine_ref];
                         let room = state.capacity - state.minutes - state.setup_total;
-                        let setup = match &state.last {
-                            Some(attributes) => {
+                        let setup = if due_today && state.successor(job).is_some() {
+                            Decimal::ZERO
+                        } else {
+                            state.last.as_ref().map_or(Decimal::ZERO, |attributes| {
                                 changeover(&snapshot.changeovers, attributes, &job.attributes)
-                            }
-                            None => Decimal::ZERO,
+                            })
                         };
                         if room < setup + job.minutes {
                             continue;
@@ -566,6 +571,17 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
                         }
                     }
                     if let Some(machine_ref) = choice {
+                        if due_today {
+                            let state = states.get_mut(&machine_ref).expect("chosen machine");
+                            if let Some(index) = state.successor(job) {
+                                state.insert_before(index, job);
+                                *loads.get_mut(&machine_ref).expect("chosen machine") +=
+                                    job.minutes;
+                                placed.insert(job_key(job), *day);
+                                placed_any = true;
+                                continue;
+                            }
+                        }
                         let setup = match &states[&machine_ref].last {
                             Some(attributes) => {
                                 changeover(&snapshot.changeovers, attributes, &job.attributes)
@@ -642,9 +658,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
         } else if let Some(deadline) = deadlines.get(&key) {
             (
                 "precedence",
-                format!(
-                    "It must run before the operation firmed on {deadline}, and no earlier day has room."
-                ),
+                format!("No room before the operation firmed on {deadline}."),
             )
         } else {
             let largest_day = matching_machines(&snapshot.machines, job)
@@ -698,6 +712,34 @@ struct DayState {
 enum JobGroup {
     WorkCentre(String),
     Machine(String),
+}
+
+impl DayState {
+    fn successor(&self, job: &Job) -> Option<usize> {
+        self.placements.iter().position(|p| {
+            p.reserved
+                && p.planned_order_id == job.planned_order_id
+                && p.operation_number > job.operation_number
+        })
+    }
+
+    fn insert_before(&mut self, index: usize, job: &Job) {
+        // Attributes belong to the order. Move the incoming changeover to
+        // its first operation; adjacent operations need no extra changeover.
+        let successor = &mut self.placements[index];
+        let placement = Placement {
+            operation_number: job.operation_number,
+            minutes: job.minutes,
+            reserved: false,
+            ..successor.clone()
+        };
+        successor.changeover_minutes = Decimal::ZERO;
+        for later in &mut self.placements[index..] {
+            later.position += 1;
+        }
+        self.placements.insert(index, placement);
+        self.minutes += job.minutes;
+    }
 }
 
 fn matching_machines<'a>(machines: &'a BTreeMap<String, Machine>, job: &Job) -> Vec<&'a Machine> {
