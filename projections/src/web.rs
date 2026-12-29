@@ -10,7 +10,8 @@ use bilibi_ui::{
         LiveBody, LiveFuture, LiveInput, LiveRequest, LiveState, MountFuture, Page, PageBody,
         PageFuture, PageRequest,
     },
-    params, ListSpec, ListState, PageCounts, Pagination,
+    params, BuiltinColumn, Cell, FlexRow, FlexTable, Html, ListColumns, ListSpec, ListState,
+    PageCounts, Pagination,
 };
 use serde_json::Value;
 use std::{
@@ -132,6 +133,8 @@ struct ItemPage {
     tenant: i64,
     company: i64,
     item_ref: String,
+    supply: ListColumns,
+    stock: ListColumns,
     state: ListState,
 }
 
@@ -146,6 +149,32 @@ impl ItemPage {
             tenant: scope.tenant(),
             company,
             item_ref,
+            // no table: signed contributions from the open item's purchase and transfer history
+            supply: ListColumns::mount(
+                "planning-item-supply-lines",
+                vec![
+                    BuiltinColumn::new("source", "Source"),
+                    BuiltinColumn::new("number", "Number"),
+                    BuiltinColumn::new("line", "Line"),
+                    BuiltinColumn::new("quantity", "Quantity").right(),
+                    BuiltinColumn::new("open", "Open").right(),
+                    BuiltinColumn::new("unit", "Unit"),
+                ],
+            )
+            .map_err(|_| Error::Internal)?,
+            // no table: movement history embedded in the same item detail read
+            stock: ListColumns::mount(
+                "planning-item-stock-lines",
+                vec![
+                    BuiltinColumn::new("movement", "Movement"),
+                    BuiltinColumn::new("location", "Location"),
+                    BuiltinColumn::new("lot", "Lot"),
+                    BuiltinColumn::new("kind", "Kind"),
+                    BuiltinColumn::new("quantity", "Quantity").right(),
+                    BuiltinColumn::new("unit", "Unit"),
+                ],
+            )
+            .map_err(|_| Error::Internal)?,
             state: list_state(query)?,
         })
     }
@@ -184,8 +213,79 @@ impl ItemPage {
                 u64::try_from(detail.stock_total).unwrap_or(0),
             );
         }
+        let rows = detail
+            .supply_lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let purchase;
+                let source = match line.source.as_str() {
+                    "transfer_shipment" => "Transfer shipped",
+                    "transfer_receipt" => "Transfer received",
+                    "transfer_variance" => "Transfer shortfall",
+                    "purchase_order" => {
+                        purchase = format!("Purchase order ({})", line.status.replace('_', " "));
+                        &purchase
+                    }
+                    "goods_receipt" if line.status == "reversed" => "Receipt reversed",
+                    "goods_receipt" => "Goods receipt",
+                    other => other,
+                };
+                FlexRow::new(index.to_string())
+                    .cell("source", Cell::text(source))
+                    .cell("number", Cell::text(&line.source_number))
+                    .cell("line", Cell::text(&line.line_ref))
+                    .cell(
+                        "quantity",
+                        Cell::text(line.quantity.normalize().to_string()),
+                    )
+                    .cell("open", Cell::text(line.open.normalize().to_string()))
+                    .cell("unit", Cell::text(&line.unit))
+            })
+            .collect();
+        let mut supply = FlexTable::new(
+            "planning-item-supply-lines",
+            self.supply.flex_columns(),
+            rows,
+        )
+        .phone_table();
+        self.supply.apply_to(&mut supply);
+        supply.event = "supply_grid";
+        supply.caption = "Supply";
+        supply.framed = false;
+        let rows = detail
+            .stock_lines
+            .iter()
+            .map(|line| {
+                FlexRow::new(&line.movement_ref)
+                    .cell("movement", Cell::text(&line.movement_ref))
+                    .cell(
+                        "location",
+                        Cell::text(line.location_code.as_deref().unwrap_or_default()),
+                    )
+                    .cell(
+                        "lot",
+                        Cell::text(line.lot_code.as_deref().unwrap_or_default()),
+                    )
+                    .cell("kind", Cell::text(&line.movement_kind))
+                    .cell(
+                        "quantity",
+                        Cell::text(line.quantity.normalize().to_string()),
+                    )
+                    .cell("unit", Cell::text(&line.unit))
+            })
+            .collect();
+        let mut stock =
+            FlexTable::new("planning-item-stock-lines", self.stock.flex_columns(), rows)
+                .phone_table();
+        self.stock.apply_to(&mut stock);
+        stock.event = "stock_grid";
+        stock.caption = "Stock movements";
+        stock.framed = false;
         let view = ItemView::of(
             &detail,
+            Html::render(&supply).map_err(|_| Error::Internal)?,
+            Html::render(&stock).map_err(|_| Error::Internal)?,
             pagination("planning-item-stock-pagination", counts)?,
         );
         view.render().map_err(|_| Error::Internal)
@@ -216,6 +316,18 @@ impl LiveState<Scope, Error> for ItemPage {
             match request.input {
                 LiveInput::Refresh => {}
                 LiveInput::Params(values) => self.state = list_state(values)?,
+                LiveInput::Event(value) if value["type"] == "stock_grid" => {
+                    let _ = self.stock.handle(
+                        &params::string_values_checked(value, params::FIELD_LIMIT)
+                            .map_err(Error::refused)?,
+                    );
+                }
+                LiveInput::Event(value) if value["type"] == "supply_grid" => {
+                    let _ = self.supply.handle(
+                        &params::string_values_checked(value, params::FIELD_LIMIT)
+                            .map_err(Error::refused)?,
+                    );
+                }
                 LiveInput::Event(value) => pager_event(&mut self.state, value)?,
             }
             let html = self.body(request.db, request.scope).await?;
@@ -417,9 +529,8 @@ struct ItemView {
     supply: String,
     on_hand: String,
     demand_lines: Vec<DemandRow>,
-    supply_lines: Vec<SupplyRow>,
-    stock_lines: Vec<StockRow>,
-    stock_total: usize,
+    supply_table: Html,
+    stock_table: Html,
     bom_lines: Vec<BomRow>,
     routing_lines: Vec<RoutingRow>,
     pagination: String,
@@ -436,24 +547,23 @@ impl ItemView {
             supply: String::new(),
             on_hand: String::new(),
             demand_lines: Vec::new(),
-            supply_lines: Vec::new(),
-            stock_lines: Vec::new(),
-            stock_total: 0,
+            supply_table: Html::EMPTY,
+            stock_table: Html::EMPTY,
             bom_lines: Vec::new(),
             routing_lines: Vec::new(),
             pagination: String::new(),
         }
     }
 
-    fn of(detail: &ItemDetail, pagination: String) -> Self {
+    fn of(detail: &ItemDetail, supply_table: Html, stock_table: Html, pagination: String) -> Self {
         Self {
             no_company: false,
             item_ref: detail.summary.item_ref.clone(),
             description: detail.summary.description.clone(),
             unit: detail.summary.unit.clone(),
-            demand: detail.summary.demand.to_string(),
-            supply: detail.summary.supply.to_string(),
-            on_hand: detail.summary.on_hand.to_string(),
+            demand: detail.summary.demand.normalize().to_string(),
+            supply: detail.summary.supply.normalize().to_string(),
+            on_hand: detail.summary.on_hand.normalize().to_string(),
             demand_lines: detail
                 .demand_lines
                 .iter()
@@ -468,31 +578,8 @@ impl ItemView {
                     status: line.status.clone(),
                 })
                 .collect(),
-            supply_lines: detail
-                .supply_lines
-                .iter()
-                .map(|line| SupplyRow {
-                    source: line.source.clone(),
-                    number: line.source_number.clone(),
-                    line: line.line_ref.clone(),
-                    quantity: line.quantity.normalize().to_string(),
-                    unit: line.unit.clone(),
-                    status: line.status.clone(),
-                })
-                .collect(),
-            stock_lines: detail
-                .stock_lines
-                .iter()
-                .map(|line| StockRow {
-                    movement: line.movement_ref.clone(),
-                    location: line.location_code.clone().unwrap_or_default(),
-                    lot: line.lot_code.clone().unwrap_or_default(),
-                    kind: line.movement_kind.clone(),
-                    quantity: line.quantity.normalize().to_string(),
-                    unit: line.unit.clone(),
-                })
-                .collect(),
-            stock_total: usize::try_from(detail.stock_total).unwrap_or(0),
+            supply_table,
+            stock_table,
             bom_lines: detail
                 .bom_lines
                 .iter()
@@ -528,22 +615,6 @@ struct DemandRow {
     returned: String,
     open: String,
     status: String,
-}
-struct SupplyRow {
-    source: String,
-    number: String,
-    line: String,
-    quantity: String,
-    unit: String,
-    status: String,
-}
-struct StockRow {
-    movement: String,
-    location: String,
-    lot: String,
-    kind: String,
-    quantity: String,
-    unit: String,
 }
 struct BomRow {
     component: String,
