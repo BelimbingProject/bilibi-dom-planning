@@ -630,7 +630,7 @@ pub fn sequence(snapshot: &Snapshot) -> Sequence {
         }
 
         for (machine_ref, state) in states {
-            if state.minutes.is_zero() {
+            if state.placements.is_empty() && state.minutes.is_zero() {
                 continue;
             }
             sequence.changeover_minutes += state.setup_total;
