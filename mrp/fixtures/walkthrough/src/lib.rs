@@ -654,6 +654,56 @@ pub async fn run(url: &str) -> Result<()> {
         "isolated: the explosion reached the third BOM level",
     )?;
 
+    let component = |item: &str, quantity| BomLine {
+        parent_item_ref: FG.into(),
+        component_item_ref: item.into(),
+        quantity,
+    };
+    for (gross, expected) in [
+        ("2.000001", "1.000001"),
+        ("0.000001", "0.000001"),
+        ("0.000002", "0.000001"),
+    ] {
+        let result = explode(&Snapshot {
+            demand: vec![ItemQuantity {
+                item_ref: FG.into(),
+                quantity: decimal(gross),
+            }],
+            bom: vec![component(SUB, decimal("0.5"))],
+            ..Snapshot::default()
+        });
+        check(
+            result
+                .lines
+                .iter()
+                .any(|line| line.item_ref == SUB && line.planned == decimal(expected)),
+            "isolated: lot for lot rounds the component like the stored net",
+        )?;
+    }
+    let quantity = decimal("9000000000000000");
+    let result = explode(&Snapshot {
+        demand: vec![ItemQuantity {
+            item_ref: FG.into(),
+            quantity,
+        }],
+        bom: vec![
+            component(RAW, decimal("9000000000000")),
+            component(SUB, Decimal::ONE),
+        ],
+        ..Snapshot::default()
+    });
+    check(
+        result
+            .messages
+            .iter()
+            .any(|m| m.item_ref == RAW && m.kind == "quantity_precision")
+            && result
+                .lines
+                .iter()
+                .any(|line| line.item_ref == SUB && line.planned == quantity),
+        "isolated: overflow names the missing component and keeps its sibling",
+    )?;
+
     println!("walkthrough complete");
     Ok(())
 }

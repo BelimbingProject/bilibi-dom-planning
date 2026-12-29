@@ -163,7 +163,9 @@ fn lot(policy: &Policy, net: Decimal) -> Decimal {
     if policy.lot_size > Decimal::ZERO {
         quantity = (net / policy.lot_size).ceil() * policy.lot_size;
     }
-    quantity.max(policy.minimum_order_quantity).round_dp(6)
+    let quantity = quantity.max(policy.minimum_order_quantity);
+    // money-rounding: Component units must match the net quantity stored as numeric(24, 6).
+    quantity.round_dp_with_strategy(6, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
 }
 
 fn levels(
@@ -443,6 +445,16 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
                                     quantity,
                                     start_date,
                                 );
+                            } else {
+                                plan.messages.push(Message {
+                                    item_ref: line.component_item_ref.clone(),
+                                    level: at + 1,
+                                    kind: "quantity_precision",
+                                    text: format!(
+                                        "The quantity of {} on the BOM for {item} was too large to include.",
+                                        line.component_item_ref
+                                    ),
+                                });
                             }
                         }
                     }
