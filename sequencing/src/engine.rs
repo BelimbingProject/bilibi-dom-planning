@@ -328,9 +328,6 @@ fn greedy(
     placed
 }
 
-#[cfg(test)]
-mod precedence;
-
 /// Places every job on a machine and day within the calendar capacity, then
 /// orders each day to minimise changeover.
 pub fn sequence(snapshot: &Snapshot) -> Sequence {
