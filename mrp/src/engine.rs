@@ -10,7 +10,7 @@
 //! lines into the next level; an item with no BOM is reported, never silently
 //! treated as having zero components.
 use jiff::civil::Date;
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The most items one run plans; a larger explosion is cut and reported.
@@ -163,7 +163,10 @@ fn lot(policy: &Policy, net: Decimal) -> Decimal {
     if policy.lot_size > Decimal::ZERO {
         quantity = (net / policy.lot_size).ceil() * policy.lot_size;
     }
-    quantity.max(policy.minimum_order_quantity).round_dp(6)
+    // Match PostgreSQL numeric(24, 6) when it stores the net requirement.
+    quantity
+        .max(policy.minimum_order_quantity)
+        .round_dp_with_strategy(6, RoundingStrategy::MidpointAwayFromZero)
 }
 
 fn levels(
@@ -443,6 +446,16 @@ pub fn plan(snapshot: &Snapshot) -> Plan {
                                     quantity,
                                     start_date,
                                 );
+                            } else {
+                                plan.messages.push(Message {
+                                    item_ref: line.component_item_ref.clone(),
+                                    level: at + 1,
+                                    kind: "quantity_precision",
+                                    text: format!(
+                                        "The quantity of {} on the BOM for {item} was too large to include.",
+                                        line.component_item_ref
+                                    ),
+                                });
                             }
                         }
                     }
@@ -498,4 +511,48 @@ fn sum_by_item(lines: &[ItemQuantity]) -> BTreeMap<&str, Decimal> {
         *sums.entry(line.item_ref.as_str()).or_default() += line.quantity;
     }
     sums
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lot_for_lot_rounds_like_the_stored_net() {
+        let policy = Policy::default();
+        for whole in [0, 1] {
+            let net = Decimal::from(whole) + Decimal::new(5, 7);
+            assert_eq!(lot(&policy, net), Decimal::from(whole) + Decimal::new(1, 6));
+        }
+        assert_eq!(lot(&policy, Decimal::new(4, 7)), Decimal::ZERO);
+    }
+
+    #[test]
+    fn overflow_identifies_the_component_and_keeps_its_siblings() {
+        let component = |item: &str, quantity| BomLine {
+            parent_item_ref: "parent".into(),
+            component_item_ref: item.into(),
+            quantity,
+        };
+        let quantity = Decimal::from(9_000_000_000_000_000_i64);
+        let result = plan(&Snapshot {
+            demand: vec![ItemQuantity {
+                item_ref: "parent".into(),
+                quantity,
+            }],
+            bom: vec![
+                component("large", Decimal::from(9_000_000_000_000_i64)),
+                component("small", Decimal::ONE),
+            ],
+            ..Snapshot::default()
+        });
+        assert!(result
+            .messages
+            .iter()
+            .any(|m| { m.item_ref == "large" && m.kind == "quantity_precision" && m.level == 1 }));
+        assert!(result
+            .lines
+            .iter()
+            .any(|line| { line.item_ref == "small" && line.planned == quantity }));
+    }
 }
