@@ -10,7 +10,7 @@
 {%- else %}
 {{ header|safe }}
 {{ flash|safe }}
-{% call ui::card(id="planning-sequencing-schedules", title="Schedules", inner_class="p-0") %}
+{% call ui::card(id="planning-sequencing-schedules", title="Schedules") %}
 {% if may_run %}
 {{ sequence_form|safe }}
 {{ no_runs_note|safe }}

@@ -533,8 +533,15 @@ impl SchedulesPage {
                         .map(|run| {
                             Choice::new(
                                 format!(
-                                    "{} · {} orders · {}",
-                                    run.run_number, run.planned_orders, run.as_of
+                                    "{} · {} {} · {}",
+                                    run.run_number,
+                                    run.planned_orders,
+                                    if run.planned_orders == 1 {
+                                        "order"
+                                    } else {
+                                        "orders"
+                                    },
+                                    run.as_of
                                 ),
                                 run.id.to_string(),
                             )
@@ -639,7 +646,7 @@ impl SchedulesPage {
                 .id("sequencing-changeover-minutes")
                 .label("Minutes")
                 .value(self.changeover.minutes.clone())
-                .hint("Empty is 0."),
+                .hint("Leave blank for zero minutes."),
         ]
     }
 
@@ -885,9 +892,7 @@ impl SchedulesPage {
         changeovers_table.framed = false;
         changeovers_table.actions = self.may_run;
         if changeovers.is_empty() {
-            changeovers_table.empty = Some(TableEmpty::Content(Html::text(
-                "No changeover set: every attribute change costs nothing.",
-            )));
+            changeovers_table.empty = Some(TableEmpty::Content(Html::text("No changeovers yet.")));
         }
 
         let mut attribute_rows = Vec::with_capacity(attributes.len());
@@ -958,7 +963,7 @@ impl SchedulesPage {
                 &self.machine_fields(),
                 "Save machine",
                 "Saving…",
-                false,
+                true,
             )?
         } else {
             String::new()
@@ -982,7 +987,7 @@ impl SchedulesPage {
                 &self.changeover_fields(),
                 "Save changeover",
                 "Saving…",
-                false,
+                true,
             )?
         } else {
             String::new()
