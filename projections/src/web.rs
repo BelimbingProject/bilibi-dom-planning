@@ -134,6 +134,7 @@ struct ItemPage {
     company: i64,
     item_ref: String,
     supply: ListColumns,
+    stock: ListColumns,
     state: ListState,
 }
 
@@ -156,6 +157,18 @@ impl ItemPage {
                     BuiltinColumn::new("line", "Line"),
                     BuiltinColumn::new("quantity", "Quantity").right(),
                     BuiltinColumn::new("open", "Open").right(),
+                    BuiltinColumn::new("unit", "Unit"),
+                ],
+            )
+            .map_err(|_| Error::Internal)?,
+            stock: ListColumns::mount(
+                "planning-item-stock-lines",
+                vec![
+                    BuiltinColumn::new("movement", "Movement"),
+                    BuiltinColumn::new("location", "Location"),
+                    BuiltinColumn::new("lot", "Lot"),
+                    BuiltinColumn::new("kind", "Kind"),
+                    BuiltinColumn::new("quantity", "Quantity").right(),
                     BuiltinColumn::new("unit", "Unit"),
                 ],
             )
@@ -233,9 +246,39 @@ impl ItemPage {
         supply.event = "supply_grid";
         supply.caption = "Supply";
         supply.framed = false;
+        let rows = detail
+            .stock_lines
+            .iter()
+            .map(|line| {
+                FlexRow::new(&line.movement_ref)
+                    .cell("movement", Cell::text(&line.movement_ref))
+                    .cell(
+                        "location",
+                        Cell::text(line.location_code.as_deref().unwrap_or_default()),
+                    )
+                    .cell(
+                        "lot",
+                        Cell::text(line.lot_code.as_deref().unwrap_or_default()),
+                    )
+                    .cell("kind", Cell::text(&line.movement_kind))
+                    .cell(
+                        "quantity",
+                        Cell::text(line.quantity.normalize().to_string()),
+                    )
+                    .cell("unit", Cell::text(&line.unit))
+            })
+            .collect();
+        let mut stock =
+            FlexTable::new("planning-item-stock-lines", self.stock.flex_columns(), rows)
+                .phone_table();
+        self.stock.apply_to(&mut stock);
+        stock.event = "stock_grid";
+        stock.caption = "Stock movements";
+        stock.framed = false;
         let view = ItemView::of(
             &detail,
             supply.render().map_err(|_| Error::Internal)?,
+            stock.render().map_err(|_| Error::Internal)?,
             pagination("planning-item-stock-pagination", counts)?,
         );
         view.render().map_err(|_| Error::Internal)
@@ -266,6 +309,12 @@ impl LiveState<Scope, Error> for ItemPage {
             match request.input {
                 LiveInput::Refresh => {}
                 LiveInput::Params(values) => self.state = list_state(values)?,
+                LiveInput::Event(value) if value["type"] == "stock_grid" => {
+                    let _ = self.stock.handle(
+                        &params::string_values_checked(value, params::FIELD_LIMIT)
+                            .map_err(Error::refused)?,
+                    );
+                }
                 LiveInput::Event(value) if value["type"] == "supply_grid" => {
                     let _ = self.supply.handle(
                         &params::string_values_checked(value, params::FIELD_LIMIT)
@@ -474,8 +523,7 @@ struct ItemView {
     on_hand: String,
     demand_lines: Vec<DemandRow>,
     supply_table: String,
-    stock_lines: Vec<StockRow>,
-    stock_total: usize,
+    stock_table: String,
     bom_lines: Vec<BomRow>,
     routing_lines: Vec<RoutingRow>,
     pagination: String,
@@ -493,23 +541,27 @@ impl ItemView {
             on_hand: String::new(),
             demand_lines: Vec::new(),
             supply_table: String::new(),
-            stock_lines: Vec::new(),
-            stock_total: 0,
+            stock_table: String::new(),
             bom_lines: Vec::new(),
             routing_lines: Vec::new(),
             pagination: String::new(),
         }
     }
 
-    fn of(detail: &ItemDetail, supply_table: String, pagination: String) -> Self {
+    fn of(
+        detail: &ItemDetail,
+        supply_table: String,
+        stock_table: String,
+        pagination: String,
+    ) -> Self {
         Self {
             no_company: false,
             item_ref: detail.summary.item_ref.clone(),
             description: detail.summary.description.clone(),
             unit: detail.summary.unit.clone(),
-            demand: detail.summary.demand.to_string(),
-            supply: detail.summary.supply.to_string(),
-            on_hand: detail.summary.on_hand.to_string(),
+            demand: detail.summary.demand.normalize().to_string(),
+            supply: detail.summary.supply.normalize().to_string(),
+            on_hand: detail.summary.on_hand.normalize().to_string(),
             demand_lines: detail
                 .demand_lines
                 .iter()
@@ -525,19 +577,7 @@ impl ItemView {
                 })
                 .collect(),
             supply_table,
-            stock_lines: detail
-                .stock_lines
-                .iter()
-                .map(|line| StockRow {
-                    movement: line.movement_ref.clone(),
-                    location: line.location_code.clone().unwrap_or_default(),
-                    lot: line.lot_code.clone().unwrap_or_default(),
-                    kind: line.movement_kind.clone(),
-                    quantity: line.quantity.normalize().to_string(),
-                    unit: line.unit.clone(),
-                })
-                .collect(),
-            stock_total: usize::try_from(detail.stock_total).unwrap_or(0),
+            stock_table,
             bom_lines: detail
                 .bom_lines
                 .iter()
@@ -573,14 +613,6 @@ struct DemandRow {
     returned: String,
     open: String,
     status: String,
-}
-struct StockRow {
-    movement: String,
-    location: String,
-    lot: String,
-    kind: String,
-    quantity: String,
-    unit: String,
 }
 struct BomRow {
     component: String,
