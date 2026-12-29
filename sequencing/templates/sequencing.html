@@ -19,22 +19,20 @@
 {{ schedules_pagination|safe }}
 {% endcall %}
 {% call ui::card(id="planning-sequencing-machines", title="Machines", class="mt-3") %}
-<p class="mb-3 text-sm text-ink-muted">Factory publishes no machine or routing event yet, so machines, their work centre and their daily capacity are entered here.</p>
 {{ machine_form|safe }}
 {{ machines_table|safe }}
 {% endcall %}
 {% call ui::card(id="planning-sequencing-calendar", title="Machine calendar", class="mt-3") %}
-<p class="mb-3 text-sm text-ink-muted">A missing day uses the machine's default capacity. Set 0 to close a day.</p>
+<p class="mb-3 text-sm text-ink-muted">Enter 0 minutes to close a day.</p>
 {{ calendar_form|safe }}
 <p class="mt-2 text-xs text-ink-subtle">{{ calendar_table|safe }}</p>
 {% endcall %}
 {% call ui::card(id="planning-sequencing-changeovers", title="Changeover matrix", class="mt-3") %}
-<p class="mb-3 text-sm text-ink-muted">Changeover minutes between two attribute values. A missing pair costs nothing.</p>
+<p class="mb-3 text-sm text-ink-muted">Unlisted changes take zero minutes.</p>
 {{ changeover_form|safe }}
 {{ changeovers_table|safe }}
 {% endcall %}
 {% call ui::card(id="planning-sequencing-attributes", title="Sequence attributes", class="mt-3") %}
-<p class="mb-3 text-sm text-ink-muted">Colour, material, width: what changes over between jobs. Factory publishes no product-definition event yet, so they are entered here.</p>
 {{ attribute_form|safe }}
 {{ attributes_table|safe }}
 {% endcall %}

@@ -156,6 +156,7 @@ impl Sequencing {
             &**client,
             scope.tenant(),
             company,
+            None,
             limit.clamp(1, MAX_LIMIT),
         )
         .await
