@@ -417,7 +417,9 @@ fn settings_json(snapshot: &crate::engine::Snapshot, input: &ScheduleInput, run:
         .map(|reservation| {
             json!({"planned_order_id": reservation.planned_order_id,
                 "operation_number": reservation.operation_number,
-                "machine_ref": reservation.machine_ref, "day": reservation.day.to_string()})
+                "machine_ref": reservation.machine_ref, "day": reservation.day.to_string(),
+                "minutes": reservation.minutes.normalize().to_string(),
+                "attributes": reservation.attributes})
         })
         .collect();
     json!({

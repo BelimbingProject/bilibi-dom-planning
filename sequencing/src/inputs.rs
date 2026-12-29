@@ -127,16 +127,18 @@ pub async fn load(
     for row in client
         .query(
             "SELECT DISTINCT ON (j.planned_order_id, j.operation_number) \
-                    j.planned_order_id, j.operation_number, m.machine_ref, j.sequence_day::text \
+                    j.planned_order_id, j.operation_number, m.machine_ref, j.sequence_day::text, j.minutes \
              FROM planning_sequencing_jobs j \
              JOIN planning_sequencing_machines m \
                ON m.id=j.machine_id AND m.tenant_id=j.tenant_id AND m.company_id=j.company_id \
              JOIN planning_mrp_planned_orders o \
                ON o.id=j.planned_order_id AND o.tenant_id=j.tenant_id AND o.company_id=j.company_id \
              WHERE j.tenant_id=$1 AND j.company_id=$2 AND j.firm_state='firmed' \
-               AND j.status='scheduled' AND j.sequence_day IS NOT NULL AND o.status='planned' \
+               AND j.status='scheduled' AND o.status IN ('planned','firmed') \
+               AND ((o.run_id=$3 AND o.status='planned') \
+                    OR j.sequence_day BETWEEN $4::text::date AND $5::text::date) \
              ORDER BY j.planned_order_id, j.operation_number, j.schedule_id DESC",
-            &[&tenant, &company],
+            &[&tenant, &company, &input.mrp_run_id, &input.as_of.to_string(), &last_day.to_string()],
         )
         .await?
     {
@@ -145,6 +147,8 @@ pub async fn load(
             operation_number: row.get(1),
             machine_ref: row.get(2),
             day: date(&row.get::<_, String>(3))?,
+            minutes: row.get(4),
+            attributes: attributes.get(&row.get::<_, i64>(0)).cloned().unwrap_or_default(),
         });
     }
 
