@@ -83,7 +83,7 @@ pub async fn load(
              WHEN source='purchase_order' AND status IN ('approved','sent','partially_received') \
                THEN GREATEST(quantity - received_quantity, 0) \
              WHEN source='transfer_shipment' THEN quantity \
-             WHEN source='transfer_receipt' THEN -quantity \
+             WHEN source IN ('transfer_receipt','transfer_variance') THEN -quantity \
              ELSE 0 END), 0) \
          FROM planning_projections_supply \
          WHERE tenant_id=$1 AND company_id=$2 AND item_ref<>'' GROUP BY item_ref",

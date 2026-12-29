@@ -209,6 +209,10 @@ async fn arrange(checking: &bilibi_walkthrough_fixture::Checking) -> Result<()> 
     for (source, source_id, item, quantity, received, status) in [
         ("purchase_order", 8001i64, FG, "3", "0", "approved"),
         ("transfer_shipment", 6001, SUB, "2", "0", "shipped"),
+        // This closed shipment must not offset the demand for SA-B.
+        ("transfer_shipment", 6002, SUB, "4", "0", "in_transit"),
+        ("transfer_receipt", 6003, SUB, "1", "0", "received"),
+        ("transfer_variance", 6002, SUB, "3", "0", "closed"),
         ("purchase_order", 8002, RAW, "2", "0", "approved"),
     ] {
         checking
@@ -383,7 +387,8 @@ pub async fn run(url: &str) -> Result<()> {
         "FG-A starts 3 lead-time days before the horizon end",
     )?;
     check(
-        line(lines, SUB)["planned"].as_str() == Some("8"),
+        line(lines, SUB)["supply"].as_str() == Some("2")
+            && line(lines, SUB)["planned"].as_str() == Some("8"),
         "SA-B: 5 FG-A batches need 10, plus 2 independent, net of 4 on hand and 2 in supply, rounded up to its lot of 4",
     )?;
     check(
