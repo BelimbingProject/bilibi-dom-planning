@@ -73,15 +73,15 @@ impl RunPage {
             line_columns: columns(
                 "planning-mrp-lines",
                 vec![
-                    BuiltinColumn::new("level", "Level").right(),
                     BuiltinColumn::new("item", "Item"),
-                    BuiltinColumn::new("source", "Source"),
                     BuiltinColumn::new("gross", "Gross").right(),
                     BuiltinColumn::new("on_hand", "On hand").right(),
                     BuiltinColumn::new("supply", "Supply").right(),
                     BuiltinColumn::new("safety_stock", "Safety stock").right(),
                     BuiltinColumn::new("net", "Net").right(),
                     BuiltinColumn::new("planned", "Planned").right(),
+                    BuiltinColumn::new("source", "Source"),
+                    BuiltinColumn::new("level", "Level").right(),
                     BuiltinColumn::new("start", "Start"),
                 ],
             )?,
@@ -459,7 +459,10 @@ fn render_facts(run: &RunSummary) -> Result<Html> {
         ("Recorded", run.created_at.clone()),
     ];
     for (label, value) in facts {
-        html.push(&Html::text(&format!("{label}: {value} · ")));
+        if !html.is_empty() {
+            html.push(&Html::text(" · "));
+        }
+        html.push(&Html::text(&format!("{label}: {value}")));
     }
     Ok(html)
 }
