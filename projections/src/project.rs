@@ -358,6 +358,7 @@ async fn purchase_order(
         if received < Decimal::ZERO {
             return Err(Error::Invalid);
         }
+        let item_ref = text(line.get("external_item_ref"), 100)?;
         let unit = text(line.get("unit"), 32)?;
         let state = if superseded {
             "superseded"
@@ -369,9 +370,9 @@ async fn purchase_order(
                 "INSERT INTO planning_projections_supply \
                  (tenant_id, company_id, source, source_id, source_number, line_ref, item_ref, \
                   description, unit, quantity, received_quantity, status, revision, event_id) \
-                 VALUES ($1,$2,'purchase_order',$3,$4,$5,'','',$6,$7,$8,$9,$10,$11) \
+                 VALUES ($1,$2,'purchase_order',$3,$4,$5,$12,'',$6,$7,$8,$9,$10,$11) \
                  ON CONFLICT (tenant_id, company_id, source, source_id, line_ref) DO UPDATE SET \
-                   source_number = EXCLUDED.source_number, unit = EXCLUDED.unit, \
+                   source_number = EXCLUDED.source_number, item_ref = EXCLUDED.item_ref, unit = EXCLUDED.unit, \
                    quantity = EXCLUDED.quantity, received_quantity = EXCLUDED.received_quantity, \
                    status = EXCLUDED.status, \
                    revision = EXCLUDED.revision, event_id = EXCLUDED.event_id, updated_at = now() \
@@ -389,6 +390,7 @@ async fn purchase_order(
                     &state,
                     &event_id,
                     &event_id,
+                    &item_ref,
                 ],
             )
             .await?;
@@ -396,7 +398,7 @@ async fn purchase_order(
             changes.push(change(
                 "supply",
                 row.get(0),
-                json!({"source": "purchase_order", "order_id": order_id, "line_id": line_id, "quantity": quantity.to_string(), "status": state}),
+                json!({"source": "purchase_order", "order_id": order_id, "line_id": line_id, "item_ref": item_ref, "quantity": quantity.to_string(), "status": state}),
             ));
         }
     }
@@ -416,6 +418,7 @@ async fn goods_receipt(
     let line = payload.get("line").ok_or(Error::Invalid)?;
     let line_id = positive(line.get("id"), "line.id")?;
     let description = text(line.get("description"), 500)?;
+    let item_ref = text(line.get("external_item_ref"), 100)?;
     let unit = text(line.get("unit"), 32)?;
     let quantity = decimal(line.get("received_quantity"), "received_quantity")?;
     if quantity <= Decimal::ZERO {
@@ -431,9 +434,9 @@ async fn goods_receipt(
             "INSERT INTO planning_projections_supply \
              (tenant_id, company_id, source, source_id, source_number, line_ref, item_ref, \
               description, unit, quantity, status, revision, event_id) \
-             VALUES ($1,$2,'goods_receipt',$3,$4,$5,'',$6,$7,$8,$9,$10,$11) \
+             VALUES ($1,$2,'goods_receipt',$3,$4,$5,$12,$6,$7,$8,$9,$10,$11) \
              ON CONFLICT (tenant_id, company_id, source, source_id, line_ref) DO UPDATE SET \
-               source_number = EXCLUDED.source_number, description = EXCLUDED.description, \
+               source_number = EXCLUDED.source_number, item_ref = EXCLUDED.item_ref, description = EXCLUDED.description, \
                unit = EXCLUDED.unit, quantity = EXCLUDED.quantity, status = EXCLUDED.status, \
                revision = EXCLUDED.revision, event_id = EXCLUDED.event_id, updated_at = now() \
              WHERE planning_projections_supply.revision <= EXCLUDED.revision \
@@ -450,6 +453,7 @@ async fn goods_receipt(
                 &status,
                 &event_id,
                 &event_id,
+                &item_ref,
             ],
         )
         .await?;
@@ -458,7 +462,7 @@ async fn goods_receipt(
             vec![change(
                 "supply",
                 row.get(0),
-                json!({"source": "goods_receipt", "receipt_id": receipt_id, "quantity": quantity.to_string(), "status": status}),
+                json!({"source": "goods_receipt", "receipt_id": receipt_id, "item_ref": item_ref, "quantity": quantity.to_string(), "status": status}),
             )]
         })
         .unwrap_or_default())

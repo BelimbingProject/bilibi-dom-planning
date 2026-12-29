@@ -565,6 +565,12 @@ pub async fn run(url: &str) -> Result<()> {
                     "quantity": "25",
                     "unit": "pcs",
                     "unit_price": "2.00"
+                }, {
+                    "description": "Referenced material",
+                    "external_item_ref": "RAW-1",
+                    "quantity": "15",
+                    "unit": "pcs",
+                    "unit_price": "2.00"
                 }]
             }),
         )
@@ -611,7 +617,9 @@ pub async fn run(url: &str) -> Result<()> {
                 "snapshot_key":"status:1","part_index":1,"part_count":1,
                 "lines":[{"id":7001,"quantity":"25","unit_price":"2.00",
                     "superseded_by_amendment_id":null,"unit":"pcs","received_quantity":"0",
-                    "currency_code":"MYR","order_status":"approved"}]}),
+                    "currency_code":"MYR","order_status":"approved"},
+                    {"id":7002,"quantity":"25","external_item_ref":"RAW-1",
+                    "unit":"pcs","received_quantity":"10"}]}),
         )
         .await?;
     }
@@ -792,6 +800,26 @@ pub async fn run(url: &str) -> Result<()> {
     })
     .await?;
 
+    // Purchasing delivers each line separately, independently of the stock event.
+    run_until(&pool, &services, async {
+        for _ in 0..400 {
+            let row = checking
+                .query_one(
+                    "SELECT count(*) FROM planning_projections_supply \
+                     WHERE tenant_id=$1 AND company_id=$2 AND source='purchase_order' \
+                       AND status='approved' AND item_ref IN ('', 'RAW-1')",
+                    &[&TENANT, &COMPANY],
+                )
+                .await?;
+            if row.get::<_, i64>(0) >= 2 {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        check(false, "timed out waiting for both purchase lines")
+    })
+    .await?;
+
     // An event whose company no longer exists is kept, acknowledged and
     // skipped: it never loops a delivery or blocks a rebuild.
     let skipped_event = enqueue_event(
@@ -890,6 +918,13 @@ pub async fn run(url: &str) -> Result<()> {
     check(
         list["unassigned_supply"]["lines"].as_i64().unwrap_or(0) >= 1,
         "purchase-order supply without item identity is reported, not dropped",
+    )?;
+
+    check(
+        items
+            .iter()
+            .any(|row| row["item_ref"] == "RAW-1" && row["supply_quantity"] == "15"),
+        "an item-linked purchase line contributes only its outstanding quantity",
     )?;
 
     enqueue_event(

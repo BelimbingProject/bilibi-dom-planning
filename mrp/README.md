@@ -18,6 +18,10 @@ Only Planning's tables, in one company:
 | BOM | the Planning BOM input, `planning_projections_bom` today |
 | Item policy | `planning_mrp_policies`, or the run's defaults when an item has no row |
 
+Only purchase lines with an item reference can reduce demand for that item.
+Lines without a reference stay in unassigned supply. Planning nets the
+open balance by item across the run, without filtering by delivery date.
+
 The BOM is taken through the engine's `Snapshot`: the module owns the input
 shape, and `inputs::load` fills it from the projection tables. Factory publishes
 no formula event yet, so the BOM table can be empty. When a make item plans a

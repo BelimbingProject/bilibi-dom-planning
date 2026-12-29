@@ -33,8 +33,8 @@ tables are additive: later slices add tables and columns, never reset them.
 | `commerce/sales.order_status_changed` | `company_id`, `order_id`, `order_number`, `revision`, `order_status`, `lines[].line_number`, `.product_id`, `.product_code`, `.description`, `.unit`, `.quantity` |
 | `commerce/sales.delivery_delivered` | `company_id`, `delivery_id`, `delivery_number`, `order_id`, `part_index`, `lines[].order_line_number`, `.quantity` |
 | `commerce/sales.return_received` | `company_id`, `return_id`, `return_number`, `order_id`, `part_index`, `lines[].order_line_number`, `.quantity` |
-| `supply_chain/purchasing.order_approved`, `.order_amended`, `.order_status_changed` | `company_id`, `order_id`, `order_number`, `order_status`, `lines[].id`, `.quantity`, `.received_quantity`, `.unit`, `.superseded_by_amendment_id` |
-| `supply_chain/receiving.goods_received`, `.receipt_reversed` | `company_id`, `receipt_id`, `receipt_number`, `kind`, `line.id`, `.description`, `.unit`, `.received_quantity` |
+| `supply_chain/purchasing.order_approved`, `.order_amended`, `.order_status_changed` | `company_id`, `order_id`, `order_number`, `order_status`, `lines[].id`, `.external_item_ref` (optional), `.quantity`, `.received_quantity`, `.unit`, `.superseded_by_amendment_id` |
+| `supply_chain/receiving.goods_received`, `.receipt_reversed` | `company_id`, `receipt_id`, `receipt_number`, `kind`, `line.id`, `.external_item_ref` (optional), `.description`, `.unit`, `.received_quantity` |
 | `supply_chain/warehouse.shipment_shipped` | `company_id`, `shipment_id`, `shipment_number`, `line.id`, `.item_ref`, `.description`, `.unit`, `.quantity` |
 | `supply_chain/warehouse.receipt_received` | `company_id`, `receipt_id`, `receipt_number`, `destination_location_code`, `line.id`, `.item_ref`, `.description`, `.unit`, `.quantity` |
 | `supply_chain/warehouse.order_closed` | `company_id`, `variance_line.shipment_id`, `.shipment_number`, `.shipment_line_id`, `.item_ref`, `.description`, `.unit`, `.variance_quantity` |
@@ -108,12 +108,11 @@ Planning lists these instead of reaching into another Domain:
    `planning_projections_routing` stay empty. A `factory/product_definition.formula_published`
    and `.routing_published` event (with the product, lines and revision) would
    fill them.
-2. **Purchase order and goods receipt lines carry no item identity.**
-   `supply_chain/purchasing.*` lines have an id, quantity and unit but no
-   `external_item_ref`; `supply_chain/receiving.*` lines have an order line id
-   and description but no item. They are projected per document and reported as
-   unassigned supply. Adding `external_item_ref` to those payloads would let
-   Planning place them on an item.
+2. **Some supply lines have no item reference.** Purchasing publishes
+   `external_item_ref` on each order line. Older events, orders with no
+   reference and receiving events without one stay unassigned. Planning
+   never matches descriptions. Only the order's outstanding quantity counts
+   as supply. A separate receipt does not reduce it a second time.
 3. **Factory stock events are valued postings, not every movement.** A movement
    with zero cost records no event, so the Factory part of on hand is valued
    stock, not the physical count; received transfers are physical. A
