@@ -35,6 +35,7 @@ inventory::submit! {
         ],
         migrations: &[
             ("planning-sequencing-001-sequencing", include_str!("../migrations/001-sequencing.sql")),
+            ("planning-sequencing-002-job-minutes", include_str!("../migrations/002-job-minutes.sql")),
         ],
         services: &[
             Service { id: SERVICE, factory: |_services| {
