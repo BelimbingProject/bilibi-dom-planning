@@ -419,10 +419,11 @@ pub async fn unassigned_supply(
 ) -> Result<Value> {
     let row = client
         .query_one(
-            "SELECT coalesce(sum(quantity) FILTER (WHERE source='purchase_order' AND status <> 'superseded'),0), \
-                    coalesce(sum(received_quantity) FILTER (WHERE source='purchase_order' AND status <> 'superseded'),0), \
+            "SELECT coalesce(sum(quantity) FILTER (WHERE source='purchase_order' AND status NOT IN ('superseded','cancelled')),0), \
+                    coalesce(sum(received_quantity) FILTER (WHERE source='purchase_order' AND status NOT IN ('superseded','cancelled')),0), \
                     coalesce(sum(GREATEST(quantity - received_quantity, 0)) FILTER (WHERE source='purchase_order' AND status IN ('approved','sent','partially_received')),0), \
-                    coalesce(sum(quantity) FILTER (WHERE source='goods_receipt' AND status='received'),0), \
+                    coalesce(sum(CASE status WHEN 'received' THEN quantity WHEN 'reversed' THEN -quantity END) \
+                             FILTER (WHERE source='goods_receipt'),0), \
                     count(*) \
              FROM planning_projections_supply \
              WHERE tenant_id=$1 AND company_id=$2 AND item_ref=''",
