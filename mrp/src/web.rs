@@ -38,8 +38,6 @@ pub(super) fn render(fragment: &impl Template) -> Result<Html> {
 const PAGE_SIZES: &[u64] = &[25, 50, 100];
 pub(super) const RUNS_DESCRIPTION: &str =
     "Multi-level BOM explosion into planned batch, purchase and transfer orders.";
-pub(super) const RUN_DESCRIPTION: &str =
-    "One recorded MRP run: its inputs, planned orders and item-by-item netting.";
 
 static RUNS_SPEC: LazyLock<Arc<ListSpec>> = LazyLock::new(|| {
     ListSpec {

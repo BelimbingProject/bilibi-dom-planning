@@ -2,7 +2,6 @@
 //! the item-by-item netting.
 use super::{
     columns, flash_map, item_id, pager, payload, permits, render, state_of, Pages, ORDERS_SPEC,
-    RUN_DESCRIPTION,
 };
 use crate::{
     authorize, operations, quantity,
@@ -65,7 +64,7 @@ impl RunPage {
                     BuiltinColumn::new("order", "Order"),
                     BuiltinColumn::new("item", "Item"),
                     BuiltinColumn::new("kind", "Kind"),
-                    BuiltinColumn::new("quantity", "Quantity"),
+                    BuiltinColumn::new("quantity", "Quantity").right(),
                     BuiltinColumn::new("need", "Need"),
                     BuiltinColumn::new("start", "Start"),
                     BuiltinColumn::new("status", "Status"),
@@ -74,14 +73,15 @@ impl RunPage {
             line_columns: columns(
                 "planning-mrp-lines",
                 vec![
-                    BuiltinColumn::new("level", "Level"),
                     BuiltinColumn::new("item", "Item"),
+                    BuiltinColumn::new("gross", "Gross").right(),
+                    BuiltinColumn::new("on_hand", "On hand").right(),
+                    BuiltinColumn::new("supply", "Supply").right(),
+                    BuiltinColumn::new("safety_stock", "Safety stock").right(),
+                    BuiltinColumn::new("net", "Net").right(),
+                    BuiltinColumn::new("planned", "Planned").right(),
                     BuiltinColumn::new("source", "Source"),
-                    BuiltinColumn::new("gross", "Gross"),
-                    BuiltinColumn::new("on_hand", "On hand"),
-                    BuiltinColumn::new("supply", "Supply"),
-                    BuiltinColumn::new("net", "Net"),
-                    BuiltinColumn::new("planned", "Planned"),
+                    BuiltinColumn::new("level", "Level").right(),
                     BuiltinColumn::new("start", "Start"),
                 ],
             )?,
@@ -285,7 +285,7 @@ impl RunPage {
         table.phone_columns = vec!["order", "item", "quantity", "status"];
         if order_total == 0 {
             table.empty = Some(TableEmpty::Content(Html::text(
-                "This run planned no orders: demand was covered by stock and open supply, or there was no demand.",
+                "This run planned no orders.",
             )));
         }
 
@@ -298,6 +298,10 @@ impl RunPage {
                 .cell("gross", bilibi_ui::Cell::text(quantity(line.gross)))
                 .cell("on_hand", bilibi_ui::Cell::text(quantity(line.on_hand)))
                 .cell("supply", bilibi_ui::Cell::text(quantity(line.supply)))
+                .cell(
+                    "safety_stock",
+                    bilibi_ui::Cell::text(quantity(line.safety_stock)),
+                )
                 .cell("net", bilibi_ui::Cell::text(quantity(line.net)))
                 .cell("planned", bilibi_ui::Cell::text(quantity(line.planned)))
                 .cell(
@@ -308,7 +312,7 @@ impl RunPage {
             line_rows.push(row);
         }
         let mut lines_table =
-            FlexTable::new("mrp-lines", self.line_columns.flex_columns(), line_rows);
+            FlexTable::new("mrp-lines", self.line_columns.flex_columns(), line_rows).phone_table();
         lines_table.zoom = self.line_columns.zoom;
         lines_table.event = "lines_grid";
         lines_table.caption = "Item by item";
@@ -326,7 +330,6 @@ impl RunPage {
 
         let header = render(&Header {
             title: Html::text(&format!("Run {}", run.run_number)),
-            subtitle: RUN_DESCRIPTION,
             actions: render(&Button {
                 href: "/planning/mrp",
                 body: Html::text("All runs"),
@@ -456,7 +459,10 @@ fn render_facts(run: &RunSummary) -> Result<Html> {
         ("Recorded", run.created_at.clone()),
     ];
     for (label, value) in facts {
-        html.push(&Html::text(&format!("{label}: {value} · ")));
+        if !html.is_empty() {
+            html.push(&Html::text(" · "));
+        }
+        html.push(&Html::text(&format!("{label}: {value}")));
     }
     Ok(html)
 }
