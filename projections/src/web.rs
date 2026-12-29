@@ -10,8 +10,8 @@ use bilibi_ui::{
         LiveBody, LiveFuture, LiveInput, LiveRequest, LiveState, MountFuture, Page, PageBody,
         PageFuture, PageRequest,
     },
-    params, BuiltinColumn, Cell, FlexRow, FlexTable, ListColumns, ListSpec, ListState, PageCounts,
-    Pagination,
+    params, BuiltinColumn, Cell, FlexRow, FlexTable, Html, ListColumns, ListSpec, ListState,
+    PageCounts, Pagination,
 };
 use serde_json::Value;
 use std::{
@@ -149,6 +149,7 @@ impl ItemPage {
             tenant: scope.tenant(),
             company,
             item_ref,
+            // no table: signed contributions from the open item's purchase and transfer history
             supply: ListColumns::mount(
                 "planning-item-supply-lines",
                 vec![
@@ -161,6 +162,7 @@ impl ItemPage {
                 ],
             )
             .map_err(|_| Error::Internal)?,
+            // no table: movement history embedded in the same item detail read
             stock: ListColumns::mount(
                 "planning-item-stock-lines",
                 vec![
@@ -282,8 +284,8 @@ impl ItemPage {
         stock.framed = false;
         let view = ItemView::of(
             &detail,
-            supply.render().map_err(|_| Error::Internal)?,
-            stock.render().map_err(|_| Error::Internal)?,
+            Html::render(&supply).map_err(|_| Error::Internal)?,
+            Html::render(&stock).map_err(|_| Error::Internal)?,
             pagination("planning-item-stock-pagination", counts)?,
         );
         view.render().map_err(|_| Error::Internal)
@@ -527,8 +529,8 @@ struct ItemView {
     supply: String,
     on_hand: String,
     demand_lines: Vec<DemandRow>,
-    supply_table: String,
-    stock_table: String,
+    supply_table: Html,
+    stock_table: Html,
     bom_lines: Vec<BomRow>,
     routing_lines: Vec<RoutingRow>,
     pagination: String,
@@ -545,20 +547,15 @@ impl ItemView {
             supply: String::new(),
             on_hand: String::new(),
             demand_lines: Vec::new(),
-            supply_table: String::new(),
-            stock_table: String::new(),
+            supply_table: Html::EMPTY,
+            stock_table: Html::EMPTY,
             bom_lines: Vec::new(),
             routing_lines: Vec::new(),
             pagination: String::new(),
         }
     }
 
-    fn of(
-        detail: &ItemDetail,
-        supply_table: String,
-        stock_table: String,
-        pagination: String,
-    ) -> Self {
+    fn of(detail: &ItemDetail, supply_table: Html, stock_table: Html, pagination: String) -> Self {
         Self {
             no_company: false,
             item_ref: detail.summary.item_ref.clone(),
