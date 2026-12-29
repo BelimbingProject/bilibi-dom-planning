@@ -10,7 +10,7 @@
 //! lines into the next level; an item with no BOM is reported, never silently
 //! treated as having zero components.
 use jiff::civil::Date;
-use rust_decimal::{Decimal, RoundingStrategy};
+use rust_decimal::Decimal;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The most items one run plans; a larger explosion is cut and reported.
@@ -163,10 +163,9 @@ fn lot(policy: &Policy, net: Decimal) -> Decimal {
     if policy.lot_size > Decimal::ZERO {
         quantity = (net / policy.lot_size).ceil() * policy.lot_size;
     }
-    // Match PostgreSQL numeric(24, 6) when it stores the net requirement.
-    quantity
-        .max(policy.minimum_order_quantity)
-        .round_dp_with_strategy(6, RoundingStrategy::MidpointAwayFromZero)
+    let quantity = quantity.max(policy.minimum_order_quantity);
+    // money-rounding: Component units must match the net quantity stored as numeric(24, 6).
+    quantity.round_dp_with_strategy(6, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
 }
 
 fn levels(
