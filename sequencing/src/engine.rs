@@ -770,6 +770,3 @@ fn earlier_unplaced(
         .find(|earlier| !placed.contains_key(&job_key(earlier)))
         .map(|earlier| earlier.operation_number)
 }
-
-#[cfg(test)]
-mod reservations;

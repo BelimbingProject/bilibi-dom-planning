@@ -849,6 +849,45 @@ fn isolated() -> Result<()> {
         schedule.scheduled() + schedule.unscheduled.len() == snapshot.jobs.len(),
         "isolated: every job is placed or reported",
     )?;
+    let mut later = snapshot.clone();
+    later.jobs = vec![job("P6", BLUE_A, "200", "Blue", "")];
+    later.reserved.push(Reservation {
+        planned_order_id: 1,
+        operation_number: 1,
+        machine_ref: MACHINE.into(),
+        day: date(AS_OF),
+        minutes: decimal("100"),
+        attributes: Attributes::from([("colour".into(), "Red".into())]),
+    });
+    let held = sequence(&later);
+    check(
+        held.scheduled() == 0
+            && held.unscheduled.len() == 1
+            && held.days[0].minutes == decimal("100"),
+        "isolated: another run's firm and changeover leave too little room",
+    )?;
+    later.jobs[0].minutes = decimal("140");
+    let exact = sequence(&later);
+    check(
+        exact.scheduled() == 1
+            && exact.days[0].minutes == decimal("240")
+            && exact.days[0].changeover_minutes == decimal("60"),
+        "isolated: a job fits alongside another run's firm without copying it",
+    )?;
+    later.jobs[0].planned_order_id = 1;
+    let carried = sequence(&later);
+    check(
+        carried.scheduled() == 1
+            && carried.days[0].minutes == decimal("100")
+            && carried.days[0].placements[0].reserved,
+        "isolated: a matching reservation uses its stored duration once",
+    )?;
+    later.reserved.clear();
+    check(
+        sequence(&later).days[0].minutes == decimal("140"),
+        "isolated: releasing a firm restores routing minutes",
+    )?;
+
     let mut short = snapshot.clone();
     short.horizon_days = 1;
     let short_schedule = sequence(&short);
