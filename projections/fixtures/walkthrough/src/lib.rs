@@ -274,9 +274,7 @@ async fn ensure_desk(
 ) -> Result<Scope> {
     let mut scope = login(db, auth, user).await?;
     let users = services.get::<bilibi_user::UserService>("core/user.accounts")?;
-    let person = if let Some(person) = scope.actor().person() {
-        person
-    } else {
+    if scope.actor().person().is_none() {
         let created = write(
             db,
             plans,
@@ -297,12 +295,9 @@ async fn ensure_desk(
                 eprintln!("read failed: {error:?}");
                 Error::Invalid
             })?;
-        person
-    };
+    }
     if scope.current_company().is_none() {
-        users
-            .set_desk(db, operator, COMPANY, person.get(), true)
-            .await?;
+        users.set_desk(db, operator, COMPANY, user, true).await?;
         scope = login(db, auth, user).await?;
     }
     Ok(scope)
