@@ -99,6 +99,14 @@ CI runs the Platform's own gates with this Domain mounted:
 DATABASE_URL=postgres://… ./scripts/domain-ci.sh
 ```
 
+CI then runs the walkthroughs with only Planning mounted: all three on `main`,
+and on a pull request only those its changed files can affect. To run them the
+same way after building their binaries:
+
+```sh
+DATABASE_URL=postgres://… apps/domains/planning/scripts/run-walkthroughs.sh
+```
+
 The walkthrough proves the projections end to end on a disposable database.
 With Commerce, Supply Chain and Factory mounted it raises a real sales order, a
 real purchase order and a real warehouse transfer; with only Planning mounted
