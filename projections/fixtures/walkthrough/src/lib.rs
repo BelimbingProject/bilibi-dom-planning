@@ -86,6 +86,44 @@ async fn write(
         })
 }
 
+/// A write its owner refuses unreviewed: review it first, then commit that review.
+async fn write_reviewed(
+    db: &mut Db,
+    plans: &Plans,
+    scope: &Scope,
+    key: &str,
+    input: Value,
+) -> Result<Value> {
+    let operations = [PlannedOperation {
+        key: key.into(),
+        input,
+    }];
+    let authority = Held(scope);
+    let preview = plans
+        .preview_for_door(db, &authority, &operations)
+        .await
+        .map_err(|error| {
+            eprintln!("review of {key} failed: {error:?}");
+            Error::Invalid
+        })?;
+    let request_key = preview["request_key"].as_str().ok_or(Error::Invalid)?;
+    plans
+        .commit_with_review_for_door(
+            db,
+            scope,
+            &authority,
+            &operations,
+            bilibi_agent_api::plans::CommitReview::Standard,
+            request_key,
+        )
+        .await
+        .map(|result| result["results"][0]["result"]["result"].clone())
+        .map_err(|error| {
+            eprintln!("operation {key} failed: {:?}", error.into_error());
+            Error::Invalid
+        })
+}
+
 async fn login(db: &mut Db, auth: &Authentication, user: i64) -> Result<Scope> {
     let client = db.get().await?;
     let scope = auth
@@ -571,7 +609,7 @@ pub async fn run(url: &str) -> Result<()> {
         )
         .await?;
         let order_id = inner(&order)["id"].as_i64().ok_or(Error::Invalid)?;
-        let submitted = write(
+        let submitted = write_reviewed(
             db,
             &plans,
             &manager,
@@ -583,15 +621,18 @@ pub async fn run(url: &str) -> Result<()> {
             .as_str()
             .ok_or(Error::Invalid)?
             .to_owned();
-        write(
-            db,
-            &plans,
-            &admin,
-            "supply_chain.purchasing.order.approve",
-            json!({"company_id": COMPANY, "order_id": order_id,
+        // With no approval rule published the order is approved on submit.
+        if inner(&submitted)["status"].as_str() == Some("submitted") {
+            write(
+                db,
+                &plans,
+                &admin,
+                "supply_chain.purchasing.order.approve",
+                json!({"company_id": COMPANY, "order_id": order_id,
                 "expected_revision": expected_revision, "reason": "Planning walkthrough"}),
-        )
-        .await?;
+            )
+            .await?;
+        }
         check(
             order_id > 0,
             "raised, submitted and approved a real purchase order",
