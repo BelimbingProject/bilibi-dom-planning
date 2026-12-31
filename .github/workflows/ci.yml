@@ -1,9 +1,17 @@
 # Reference CI for a Bilibi Domain or Extension repository. Copy it to
-# .github/workflows/ci.yml, set CONTAINER_ROLE and CONTAINER_ID, and keep the
-# Platform revision in .github/bilibi-revision (one commit SHA of
-# BelimbingProject/bilibi). The repository is not buildable alone: it mounts at
-# apps/<role>/<container> in a Platform checkout, and scripts/domain-ci.sh
-# runs the Platform's own gates over the composed workspace.
+# .github/workflows/ci.yml, set container_id (and container_role for an
+# Extension), and keep the Platform revision in .github/bilibi-revision (one
+# commit SHA of BelimbingProject/bilibi). The repository is not buildable alone:
+# the shared workflow mounts it at apps/<role>/<container> in a Platform
+# checkout and runs that revision's scripts/domain-ci.sh.
+# A release is a vX.Y.Z tag on a commit where the "Mounted in Bilibi" job below
+# passed. Bilibi's daily Catalogue workflow finds the tag and lists the release;
+# this repository holds no token and opens no pull request (docs/versions.md).
+#
+# Planning adds its walkthroughs to the reference: they are built with the app
+# in the gates' one build and run after the gates, in the same job, so they
+# need no second compile. A pull request runs only the walkthroughs its changed
+# files can affect; every other run runs all (scripts/run-walkthroughs.sh).
 name: CI
 
 on:
@@ -11,6 +19,10 @@ on:
   push:
     branches:
       - main
+    tags:
+      # A vX.Y.Z tag is a release. Bilibi lists it once the gates below pass
+      # on the tagged commit (docs/versions.md).
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -20,82 +32,45 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-env:
-  CONTAINER_ROLE: domains # domains, or extensions for an Extension
-  CONTAINER_ID: planning # snake_case; the folder name and bilibi.container.toml id
-
 jobs:
+  select:
+    name: Select walkthroughs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build_args: ${{ steps.select.outputs.build_args }}
+      after: ${{ steps.select.outputs.after }}
+    steps:
+      # Depth 2 holds the pull request's merge commit and its base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Select the walkthroughs to run
+        id: select
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            mapfile -t files < <(git diff --name-only HEAD^1 HEAD)
+            names=$(scripts/run-walkthroughs.sh --affected "${files[@]}")
+          else
+            names='projections mrp sequencing'
+          fi
+          echo "Walkthroughs to run: ${names:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ -n "$names" ]] || exit 0
+          build_args=''
+          # shellcheck disable=SC2086 # the names are separate words
+          for package in $(scripts/run-walkthroughs.sh --package $names); do
+            build_args+=" -p $package --bin $package"
+          done
+          {
+            echo "build_args=${build_args# }"
+            echo "after=apps/domains/planning/scripts/run-walkthroughs.sh $names"
+          } >> "$GITHUB_OUTPUT"
+
   mounted:
     name: Mounted in Bilibi
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    env:
-      DATABASE_URL: postgres://bilibi:bilibi@localhost:5432/bilibi
-
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_DB: bilibi
-          POSTGRES_PASSWORD: bilibi
-          POSTGRES_USER: bilibi
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U bilibi"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    defaults:
-      run:
-        working-directory: bilibi
-
-    steps:
-      - name: Check out this repository
-        uses: actions/checkout@v7
-        with:
-          path: container
-
-      - name: Read the pinned Platform revision
-        id: pin
-        working-directory: .
-        run: echo "revision=$(tr -d '[:space:]' < container/.github/bilibi-revision)" >> "$GITHUB_OUTPUT"
-
-      - name: Check out Bilibi
-        uses: actions/checkout@v7
-        with:
-          repository: BelimbingProject/bilibi
-          ref: ${{ steps.pin.outputs.revision }}
-          path: bilibi
-
-      # The mount folder is the container ID. Moving the checkout keeps its
-      # .git, so the container stays an independent nested repository that the
-      # Platform's .gitignore ignores.
-      - name: Mount the container
-        working-directory: .
-        run: mv container "bilibi/apps/$CONTAINER_ROLE/$CONTAINER_ID"
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2.9.2
-        with:
-          workspaces: bilibi
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: bilibi/apps/base/ui/assets/package-lock.json
-      - run: npm ci --prefix apps/base/ui/assets --no-audit --no-fund
-
-      # Discovery, committed CSS, Cargo.lock pinning, fmt, clippy -D warnings,
-      # the locked release build, migrate, seed-production, and GET /.
-      - name: Run the mounted gates
-        run: ./scripts/domain-ci.sh
-
-      # The gates change only the composition files and Cargo.lock; the
-      # container repository itself must stay untouched.
-      - name: Verify the gates left the container clean
-        run: git -C "apps/$CONTAINER_ROLE/$CONTAINER_ID" diff --exit-code
+    needs: select
+    uses: BelimbingProject/bilibi/.github/workflows/domain.yml@main
+    with:
+      container_id: planning
+      build_args: ${{ needs.select.outputs.build_args }}
+      after: ${{ needs.select.outputs.after }}
