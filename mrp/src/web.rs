@@ -10,7 +10,7 @@ mod run;
 mod runs;
 
 use askama::Template;
-use bilibi_agent_api::page::PageContracts;
+use bilibi_agent_api::page::{Call, PageContracts};
 use bilibi_database::{Error, Result};
 use bilibi_tenancy::{ProofClient, Scope};
 use bilibi_ui::{
@@ -33,6 +33,21 @@ pub(crate) struct Pages {
 
 pub(super) fn render(fragment: &impl Template) -> Result<Html> {
     Html::render(fragment).map_err(|_| Error::Internal)
+}
+
+pub(super) fn call<'a>(
+    scope: &'a Scope,
+    credential: &'a str,
+    event: &'a str,
+    contract: &'static str,
+) -> Call<'a> {
+    Call {
+        scope,
+        credential,
+        service: crate::PAGES,
+        event,
+        contract,
+    }
 }
 
 const PAGE_SIZES: &[u64] = &[25, 50, 100];
@@ -95,7 +110,7 @@ fn form_values(value: &Value, prefix: &str) -> Result<HashMap<String, String>> {
     params::form_values_checked(value, prefix, params::FIELD_LIMIT).map_err(Error::refused)
 }
 
-/// The operation's own answer, under the envelope when the door adds one.
+/// A stable DOM id from a record reference.
 pub(super) fn item_id(item: &str) -> String {
     let mut id = String::with_capacity(item.len());
     for character in item.chars() {
@@ -108,6 +123,8 @@ pub(super) fn item_id(item: &str) -> String {
     }
     id
 }
+
+/// The operation's own answer, under the envelope when the door adds one.
 pub(super) fn payload(value: &Value) -> &Value {
     value
         .get("result")

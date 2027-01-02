@@ -223,12 +223,12 @@ fn order_day(
     }
 }
 
-/// Tries every order of a small day, keeping the one that places the most jobs,
-/// then has the least changeover, then comes first by order number.
 /// The best order found for a day: how many jobs it places, its changeover
 /// minutes, the order numbers it places and each job's changeover.
 type BestDay = (usize, Decimal, Vec<String>, Vec<(usize, Decimal)>);
 
+/// Tries every order of a small day, keeping the one that places the most jobs,
+/// then has the least changeover, then comes first by order number.
 fn exact(
     jobs: &[&Job],
     capacity: Decimal,

@@ -12,7 +12,7 @@ mod schedule;
 mod schedules;
 
 use askama::Template;
-use bilibi_agent_api::page::PageContracts;
+use bilibi_agent_api::page::{Call, PageContracts};
 use bilibi_database::{Error, Result};
 use bilibi_tenancy::{ProofClient, Scope};
 use bilibi_ui::{
@@ -32,6 +32,21 @@ pub(crate) struct Pages {
 
 pub(super) fn render(fragment: &impl Template) -> Result<Html> {
     Html::render(fragment).map_err(|_| Error::Internal)
+}
+
+pub(super) fn call<'a>(
+    scope: &'a Scope,
+    credential: &'a str,
+    event: &'a str,
+    contract: &'static str,
+) -> Call<'a> {
+    Call {
+        scope,
+        credential,
+        service: crate::PAGES,
+        event,
+        contract,
+    }
 }
 
 const PAGE_SIZES: &[u64] = &[25, 50, 100];

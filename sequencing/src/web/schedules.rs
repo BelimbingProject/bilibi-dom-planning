@@ -1,16 +1,15 @@
 //! The schedules page: sequence an MRP run, read past schedules, and curate
 //! machines, their calendar, sequence attributes and the changeover matrix.
 use super::{
-    columns, decimal, flash_map, form_values, integer, item_id, pager, payload, permits, render,
-    state_of, text, Pages, SCHEDULES_SPEC,
+    call, columns, decimal, flash_map, form_values, integer, item_id, pager, payload, permits,
+    render, state_of, text, Pages, SCHEDULES_SPEC,
 };
 use crate::{
     authorize, operations, quantity,
     reads::{self, MachineRow, MrpRunRow, PlannedOrderRow},
-    PAGES, RUN, VIEW,
+    RUN, VIEW,
 };
 use askama::Template;
-use bilibi_agent_api::page::Call;
 use bilibi_agent_api::Error as ContractError;
 use bilibi_database::{Db, Error, Result};
 use bilibi_tenancy::Scope;
@@ -174,21 +173,6 @@ impl SchedulesPage {
         })
     }
 
-    fn call<'a>(
-        scope: &'a Scope,
-        credential: &'a str,
-        event: &'a str,
-        contract: &'static str,
-    ) -> Call<'a> {
-        Call {
-            scope,
-            credential,
-            service: PAGES,
-            event,
-            contract,
-        }
-    }
-
     async fn event(
         &mut self,
         db: &mut Db,
@@ -266,7 +250,7 @@ impl SchedulesPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, "schedule", operations::SCHEDULE_CREATE),
+                        &call(scope, credential, "schedule", operations::SCHEDULE_CREATE),
                         input,
                     )
                     .await
@@ -317,7 +301,7 @@ impl SchedulesPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, "machine", operations::MACHINE_SET),
+                        &call(scope, credential, "machine", operations::MACHINE_SET),
                         input,
                     )
                     .await
@@ -357,7 +341,7 @@ impl SchedulesPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, "calendar", operations::CALENDAR_SET),
+                        &call(scope, credential, "calendar", operations::CALENDAR_SET),
                         input,
                     )
                     .await
@@ -400,7 +384,7 @@ impl SchedulesPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, "changeover", operations::CHANGEOVER_SET),
+                        &call(scope, credential, "changeover", operations::CHANGEOVER_SET),
                         input,
                     )
                     .await
@@ -441,7 +425,7 @@ impl SchedulesPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, "attribute", operations::ATTRIBUTE_SET),
+                        &call(scope, credential, "attribute", operations::ATTRIBUTE_SET),
                         input,
                     )
                     .await
@@ -484,7 +468,7 @@ impl SchedulesPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(
+                        &call(
                             scope,
                             credential,
                             "changeover_remove",

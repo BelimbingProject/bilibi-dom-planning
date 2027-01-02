@@ -1,15 +1,15 @@
 //! One run: its inputs, messages, planned orders with firm and cancel, and
 //! the item-by-item netting.
 use super::{
-    columns, flash_map, item_id, pager, payload, permits, render, state_of, Pages, ORDERS_SPEC,
+    call, columns, flash_map, item_id, pager, payload, permits, render, state_of, Pages,
+    ORDERS_SPEC,
 };
 use crate::{
     authorize, operations, quantity,
     reads::{self, MessageRow, OrderRow, RunSummary},
-    CANCEL, FIRM, PAGES, VIEW,
+    CANCEL, FIRM, VIEW,
 };
 use askama::Template;
-use bilibi_agent_api::page::Call;
 use bilibi_database::{Db, Error, Result};
 use bilibi_tenancy::Scope;
 use bilibi_ui::{
@@ -94,21 +94,6 @@ impl RunPage {
         })
     }
 
-    fn call<'a>(
-        scope: &'a Scope,
-        credential: &'a str,
-        event: &'a str,
-        contract: &'static str,
-    ) -> Call<'a> {
-        Call {
-            scope,
-            credential,
-            service: PAGES,
-            event,
-            contract,
-        }
-    }
-
     async fn event(
         &mut self,
         db: &mut Db,
@@ -186,7 +171,7 @@ impl RunPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, action, contract),
+                        &call(scope, credential, action, contract),
                         json!({"company_id": self.company, "order_id": order.id, "version": order.version}),
                     )
                     .await;

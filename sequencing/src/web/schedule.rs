@@ -1,15 +1,15 @@
 //! One schedule: its jobs per machine and day, with firm and unfirm, and what
 //! it could not place.
 use super::{
-    columns, flash_map, item_id, permits, render, state_of, Pages, JOBS_SPEC, SCHEDULE_DESCRIPTION,
+    call, columns, flash_map, item_id, permits, render, state_of, Pages, JOBS_SPEC,
+    SCHEDULE_DESCRIPTION,
 };
 use crate::{
     authorize, operations, quantity,
     reads::{self, JobRow},
-    FIRM, PAGES, VIEW,
+    FIRM, VIEW,
 };
 use askama::Template;
-use bilibi_agent_api::page::Call;
 use bilibi_database::{Db, Error, Result};
 use bilibi_tenancy::Scope;
 use bilibi_ui::{
@@ -89,21 +89,6 @@ impl SchedulePage {
         })
     }
 
-    fn call<'a>(
-        scope: &'a Scope,
-        credential: &'a str,
-        event: &'a str,
-        contract: &'static str,
-    ) -> Call<'a> {
-        Call {
-            scope,
-            credential,
-            service: PAGES,
-            event,
-            contract,
-        }
-    }
-
     async fn event(
         &mut self,
         db: &mut Db,
@@ -174,7 +159,7 @@ impl SchedulePage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, action, contract),
+                        &call(scope, credential, action, contract),
                         json!({"company_id": self.company, "job_id": job.id, "version": job.version}),
                     )
                     .await;
