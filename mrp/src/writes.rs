@@ -7,7 +7,7 @@
 //! own event when none is; the order update and that ask commit together.
 use crate::engine::Plan;
 use crate::inputs::RunInput;
-use crate::{CANCEL, FIRM, FIRMED_EVENT, RUN, VIEW};
+use crate::{CANCEL, FIRM, FIRMED_EVENT, RUN};
 use bilibi_database::{Change, Error, MutationTransaction, Result};
 use bilibi_events::{Events, NewEvent};
 use bilibi_ports::{PortError, Ports};
@@ -474,6 +474,3 @@ pub async fn cancel(
     })
     .await
 }
-
-/// The read capability is re-exported for the page's own checks.
-pub(crate) const _VIEW: &str = VIEW;

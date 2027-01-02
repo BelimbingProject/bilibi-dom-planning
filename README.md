@@ -131,7 +131,7 @@ mrp/                         the MRP engine, bilibi-planning-mrp
   templates/                 the runs page and one run page
   fixtures/walkthrough/      the 3-level explosion, composed and isolated
 sequencing/                  machine sequencing, bilibi-planning-sequencing
-  migrations/                planning-sequencing-001-sequencing
+  migrations/                planning-sequencing-001-sequencing, planning-sequencing-002-job-minutes
   src/                       the engine, inputs, reads, writes, operations, pages
   templates/                 the schedules page and one schedule page
   fixtures/walkthrough/      capacity, changeover and overflow, composed and isolated

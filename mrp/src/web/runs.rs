@@ -1,15 +1,14 @@
 //! The runs page: record a run, read past runs, and curate item policy.
 use super::{
-    columns, decimal, flash_map, form_values, integer, item_id, pager, payload, permits, render,
-    state_of, text, Pages, RUNS_DESCRIPTION, RUNS_SPEC,
+    call, columns, decimal, flash_map, form_values, integer, item_id, pager, payload, permits,
+    render, state_of, text, Pages, RUNS_DESCRIPTION, RUNS_SPEC,
 };
 use crate::{
     authorize, operations, quantity,
     reads::{self, PolicyRow},
-    PAGES, RUN, VIEW,
+    RUN, VIEW,
 };
 use askama::Template;
-use bilibi_agent_api::page::Call;
 use bilibi_agent_api::Error as ContractError;
 use bilibi_database::{Db, Error, Result};
 use bilibi_tenancy::Scope;
@@ -147,21 +146,6 @@ impl RunsPage {
         })
     }
 
-    fn call<'a>(
-        scope: &'a Scope,
-        credential: &'a str,
-        event: &'a str,
-        contract: &'static str,
-    ) -> Call<'a> {
-        Call {
-            scope,
-            credential,
-            service: PAGES,
-            event,
-            contract,
-        }
-    }
-
     async fn event(
         &mut self,
         db: &mut Db,
@@ -226,7 +210,7 @@ impl RunsPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, "run", operations::RUN_CREATE),
+                        &call(scope, credential, "run", operations::RUN_CREATE),
                         input,
                     )
                     .await
@@ -316,7 +300,7 @@ impl RunsPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(scope, credential, "save_policy", operations::POLICY_SET),
+                        &call(scope, credential, "save_policy", operations::POLICY_SET),
                         input,
                     )
                     .await
@@ -353,7 +337,7 @@ impl RunsPage {
                     .contracts
                     .submit(
                         db,
-                        &Self::call(
+                        &call(
                             scope,
                             credential,
                             "remove_policy",
